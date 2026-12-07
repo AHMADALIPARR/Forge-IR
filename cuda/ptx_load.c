@@ -13,10 +13,16 @@
  *   -> cuMemcpyDtoH -> verify against the Perl reference values.
  *
  * Kernel: forge_array_gather in cuda/forge_array.ptx (sm_86).
- * Test vector (rowmajor_2x3 in perl/ptx_diff.pl): data 10..15,
- * shape {2,3}, strides {3,1}, len/capacity/span 6, offset 0,
- * borrow_state SHARED, generation 1 == expect_gen.
- * Expected: status 0, out = 10,11,12,13,14,15.
+ * All 13 test vectors from perl/ptx_diff.pl, byte-diffed: data
+ * 10..21 (12 slots), base shape {2,3} strides {3,1} len 6 cap 12
+ * span 6 offset 0 borrow_state SHARED generation 7 == expect_gen,
+ * per-vector overrides in the table below. out[] is sentinel-filled
+ * before each launch and compared byte-for-byte (memcmp) against
+ * the expected 16-slot image, status word compared exactly --
+ * except idx_oob/idx_negative, where thread 0 writes status 0 and
+ * a failing thread writes 71 concurrently: final status is a race
+ * in the PTX as written, so either value is accepted there and
+ * the partial out[] writes are still byte-diffed exactly.
  *
  * Exit codes: 0 verified on device, 1 usage/IO, 2 driver absent
  * (dlopen failed), 3 driver symbol missing, 4 CUDA call error,
@@ -188,30 +194,163 @@ static char *read_file(const char *path, long *size_out)
     return buf;
 }
 
+/* ---- all perl/ptx_diff.pl vectors, byte-diffed ---- */
+#define SENTINEL (-7777777LL)
+#define OUT_SLOTS 16
+#define AXIS_SLOTS 16
+
+struct vector {
+    const char *name;
+    uint32_t state, rank;
+    uint64_t gen, expect_gen, len, cap, span;
+    int64_t offset;
+    uint64_t shape[AXIS_SLOTS];
+    int64_t strides[AXIS_SLOTS];
+    int32_t want_status;
+    int status_race; /* accept 0 or 71: concurrent status writes */
+    int64_t want_out[OUT_SLOTS];
+};
+
+/* base: state SHARED gen 7 expect 7 rank 2 len 6 cap 12 span 6
+ * offset 0 shape {2,3} strides {3,1}; data 10..21.
+ * want_out is the full 16-slot image: written values, then
+ * SENTINEL in every slot the kernel must not touch. */
+static const struct vector vectors[] = {
+    { "rowmajor_2x3", 1, 2, 7, 7, 6, 12, 6, 0, {2,3}, {3,1}, 0, 0,
+      {10,11,12,13,14,15,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL} },
+    { "transpose_3x2", 1, 2, 7, 7, 6, 12, 6, 0, {3,2}, {1,3}, 0, 0,
+      {10,13,11,14,12,15,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL} },
+    { "reverse_axis1", 1, 2, 7, 7, 6, 12, 6, 2, {2,3}, {3,-1}, 0, 0,
+      {12,11,10,15,14,13,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL} },
+    { "offset_slice", 1, 2, 7, 7, 4, 12, 4, 6, {2,2}, {3,1}, 0, 0,
+      {16,17,19,20,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL} },
+    { "rank1_stride2", 1, 1, 7, 7, 4, 12, 8, 0, {4}, {2}, 0, 0,
+      {10,12,14,16,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL} },
+    { "owned_ok", 0, 2, 7, 7, 6, 12, 6, 0, {2,3}, {3,1}, 0, 0,
+      {10,11,12,13,14,15,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL} },
+    { "mut_reject", 2, 2, 7, 7, 6, 12, 6, 0, {2,3}, {3,1}, 71, 0,
+      {SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL} },
+    { "consumed_reject", 3, 2, 7, 7, 6, 12, 6, 0, {2,3}, {3,1}, 71, 0,
+      {SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL} },
+    { "stale_gen", 1, 2, 7, 6, 6, 12, 6, 0, {2,3}, {3,1}, 71, 0,
+      {SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL} },
+    { "rank9_reject", 1, 9, 7, 7, 6, 12, 6, 0, {2,3}, {3,1}, 71, 0,
+      {SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL} },
+    { "len_over_cap", 1, 2, 7, 7, 13, 12, 6, 0, {2,3}, {3,1}, 71, 0,
+      {SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL} },
+    /* idx 10,11 write; idx 12.. fail. Status race, out exact. */
+    { "idx_oob", 1, 2, 7, 7, 6, 12, 6, 10, {2,3}, {3,1}, 71, 1,
+      {20,21,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL} },
+    /* idx 1,0,-1(fail),4,3,2. Status race, out exact. */
+    { "idx_negative", 1, 2, 7, 7, 6, 12, 6, 1, {2,3}, {3,-1}, 71, 1,
+      {11,10,SENTINEL,14,13,12,SENTINEL,SENTINEL,SENTINEL,SENTINEL,
+       SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL,SENTINEL} },
+};
+#define NVECTORS (sizeof vectors / sizeof vectors[0])
+
+struct buffers {
+    CUdeviceptr desc, data, shape, strides, out, status;
+};
+
+/* Run one vector; returns 0 byte-identical, 5 mismatch, 4 CUDA err. */
+static int run_vector(struct driver *d, CUfunction fn,
+                      const struct buffers *b, const struct vector *v)
+{
+    static const int64_t data[12] =
+        { 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21 };
+    ForgeArrayDesc desc;
+    int64_t out[OUT_SLOTS];
+    int32_t status = -1;
+    uint64_t expect_gen = v->expect_gen;
+    CUdeviceptr d_desc = b->desc, d_data = b->data, d_shape = b->shape;
+    CUdeviceptr d_strides = b->strides, d_out = b->out;
+    CUdeviceptr d_status = b->status;
+    void *args[7];
+    unsigned int threads = v->len ? (unsigned int)v->len : 1;
+    int i, ok;
+
+    memset(&desc, 0, sizeof desc);
+    desc.offset = v->offset;
+    desc.len = v->len;
+    desc.capacity = v->cap;
+    desc.span = v->span;
+    desc.borrow_state = v->state;
+    desc.rank = v->rank;
+    desc.generation_id = v->gen;
+    for (i = 0; i < OUT_SLOTS; i++)
+        out[i] = SENTINEL;
+
+    CUDA_CALL(d, "cuMemcpyHtoD desc",
+              d->cuMemcpyHtoD(b->desc, &desc, sizeof desc));
+    CUDA_CALL(d, "cuMemcpyHtoD data",
+              d->cuMemcpyHtoD(b->data, data, sizeof data));
+    CUDA_CALL(d, "cuMemcpyHtoD shape",
+              d->cuMemcpyHtoD(b->shape, v->shape, sizeof v->shape));
+    CUDA_CALL(d, "cuMemcpyHtoD strides",
+              d->cuMemcpyHtoD(b->strides, v->strides, sizeof v->strides));
+    CUDA_CALL(d, "cuMemcpyHtoD out",
+              d->cuMemcpyHtoD(b->out, out, sizeof out));
+    CUDA_CALL(d, "cuMemcpyHtoD status",
+              d->cuMemcpyHtoD(b->status, &status, sizeof status));
+
+    args[0] = &d_desc;
+    args[1] = &d_data;
+    args[2] = &d_shape;
+    args[3] = &d_strides;
+    args[4] = &expect_gen;
+    args[5] = &d_out;
+    args[6] = &d_status;
+    CUDA_CALL(d, "cuLaunchKernel",
+              d->cuLaunchKernel(fn, 1, 1, 1, threads, 1, 1, 0, NULL,
+                                args, NULL));
+    CUDA_CALL(d, "cuCtxSynchronize", d->cuCtxSynchronize());
+    CUDA_CALL(d, "cuMemcpyDtoH out",
+              d->cuMemcpyDtoH(out, b->out, sizeof out));
+    CUDA_CALL(d, "cuMemcpyDtoH status",
+              d->cuMemcpyDtoH(&status, b->status, sizeof status));
+
+    ok = memcmp(out, v->want_out, sizeof out) == 0 &&
+         (v->status_race ? (status == 0 || status == 71)
+                         : status == v->want_status);
+    printf("vector=%s status=%d want_status=%d%s out=", v->name, status,
+           v->want_status, v->status_race ? "(race 0|71)" : "");
+    for (i = 0; i < OUT_SLOTS; i++)
+        printf("%s%lld", i ? "," : "", (long long)out[i]);
+    printf(" %s\n", ok ? "ok" : "MISMATCH");
+    return ok ? 0 : 5;
+}
+
 int main(int argc, char **argv)
 {
     const char *ptx_path = argc > 1 ? argv[1] : "cuda/forge_array.ptx";
     struct driver d;
+    struct buffers b;
     char *ptx;
     long ptx_bytes = 0;
-    int rc, count = 0;
+    int rc, count = 0, pass = 0;
+    size_t vi;
     CUdevice dev = 0;
     CUcontext ctx = NULL;
     CUmodule mod = NULL;
     CUfunction fn = NULL;
-
-    /* rowmajor_2x3 reference vector, identical to perl/ptx_diff.pl */
-    ForgeArrayDesc desc;
-    const int64_t data[6] = { 10, 11, 12, 13, 14, 15 };
-    const uint64_t shape[2] = { 2, 3 };
-    const int64_t strides[2] = { 3, 1 };
-    uint64_t expect_gen = 1; /* non-const: address goes in kernel args */
-    int64_t out[6] = { 0, 0, 0, 0, 0, 0 };
-    int32_t status = -1;
-    CUdeviceptr d_desc = 0, d_data = 0, d_shape = 0, d_strides = 0;
-    CUdeviceptr d_out = 0, d_status = 0;
-    void *args[7];
-    int i, ok;
 
     if (argc > 2) {
         fprintf(stderr, "usage: %s [path-to-forge_array.ptx]\n", argv[0]);
@@ -222,7 +361,7 @@ int main(int argc, char **argv)
         perror(ptx_path);
         return 1;
     }
-    printf("ptx=%s bytes=%ld\n", ptx_path, ptx_bytes);
+    printf("ptx=%s bytes=%ld vectors=%zu\n", ptx_path, ptx_bytes, NVECTORS);
 
     rc = load_driver(&d);
     if (rc == 2) {
@@ -254,73 +393,46 @@ int main(int argc, char **argv)
               d.cuModuleGetFunction(&fn, mod, "forge_array_gather"));
     printf("module_loaded=function forge_array_gather\n");
 
-    memset(&desc, 0, sizeof desc);
-    desc.offset = 0;
-    desc.len = 6;
-    desc.capacity = 6;
-    desc.span = 6;
-    desc.borrow_state = FORGE_BORROW_SHARED;
-    desc.rank = 2;
-    desc.generation_id = expect_gen;
-
-    CUDA_CALL(&d, "cuMemAlloc desc", d.cuMemAlloc(&d_desc, sizeof desc));
-    CUDA_CALL(&d, "cuMemAlloc data", d.cuMemAlloc(&d_data, sizeof data));
-    CUDA_CALL(&d, "cuMemAlloc shape", d.cuMemAlloc(&d_shape, sizeof shape));
+    memset(&b, 0, sizeof b);
+    CUDA_CALL(&d, "cuMemAlloc desc",
+              d.cuMemAlloc(&b.desc, sizeof(ForgeArrayDesc)));
+    CUDA_CALL(&d, "cuMemAlloc data", d.cuMemAlloc(&b.data, 12 * 8));
+    CUDA_CALL(&d, "cuMemAlloc shape",
+              d.cuMemAlloc(&b.shape, AXIS_SLOTS * 8));
     CUDA_CALL(&d, "cuMemAlloc strides",
-              d.cuMemAlloc(&d_strides, sizeof strides));
-    CUDA_CALL(&d, "cuMemAlloc out", d.cuMemAlloc(&d_out, sizeof out));
-    CUDA_CALL(&d, "cuMemAlloc status",
-              d.cuMemAlloc(&d_status, sizeof status));
-    CUDA_CALL(&d, "cuMemcpyHtoD desc",
-              d.cuMemcpyHtoD(d_desc, &desc, sizeof desc));
-    CUDA_CALL(&d, "cuMemcpyHtoD data",
-              d.cuMemcpyHtoD(d_data, data, sizeof data));
-    CUDA_CALL(&d, "cuMemcpyHtoD shape",
-              d.cuMemcpyHtoD(d_shape, shape, sizeof shape));
-    CUDA_CALL(&d, "cuMemcpyHtoD strides",
-              d.cuMemcpyHtoD(d_strides, strides, sizeof strides));
-    CUDA_CALL(&d, "cuMemcpyHtoD status",
-              d.cuMemcpyHtoD(d_status, &status, sizeof status));
+              d.cuMemAlloc(&b.strides, AXIS_SLOTS * 8));
+    CUDA_CALL(&d, "cuMemAlloc out",
+              d.cuMemAlloc(&b.out, OUT_SLOTS * 8));
+    CUDA_CALL(&d, "cuMemAlloc status", d.cuMemAlloc(&b.status, 4));
 
-    args[0] = &d_desc;
-    args[1] = &d_data;
-    args[2] = &d_shape;
-    args[3] = &d_strides;
-    args[4] = &expect_gen;
-    args[5] = &d_out;
-    args[6] = &d_status;
-    CUDA_CALL(&d, "cuLaunchKernel",
-              d.cuLaunchKernel(fn, 1, 1, 1, 6, 1, 1, 0, NULL, args, NULL));
-    CUDA_CALL(&d, "cuCtxSynchronize", d.cuCtxSynchronize());
-    CUDA_CALL(&d, "cuMemcpyDtoH out",
-              d.cuMemcpyDtoH(out, d_out, sizeof out));
-    CUDA_CALL(&d, "cuMemcpyDtoH status",
-              d.cuMemcpyDtoH(&status, d_status, sizeof status));
+    rc = 0;
+    for (vi = 0; vi < NVECTORS; vi++) {
+        int vrc = run_vector(&d, fn, &b, &vectors[vi]);
+        if (vrc == 0)
+            pass++;
+        else if (rc == 0)
+            rc = vrc;
+        if (vrc == 4)
+            break; /* CUDA error: later vectors would not be valid */
+    }
+    printf("vectors_pass=%d/%zu\n", pass, NVECTORS);
 
-    printf("status=%d out=%lld,%lld,%lld,%lld,%lld,%lld\n", status,
-           (long long)out[0], (long long)out[1], (long long)out[2],
-           (long long)out[3], (long long)out[4], (long long)out[5]);
-    ok = status == 0;
-    for (i = 0; i < 6; i++)
-        ok = ok && out[i] == data[i];
-
-    d.cuMemFree(d_desc);
-    d.cuMemFree(d_data);
-    d.cuMemFree(d_shape);
-    d.cuMemFree(d_strides);
-    d.cuMemFree(d_out);
-    d.cuMemFree(d_status);
+    d.cuMemFree(b.desc);
+    d.cuMemFree(b.data);
+    d.cuMemFree(b.shape);
+    d.cuMemFree(b.strides);
+    d.cuMemFree(b.out);
+    d.cuMemFree(b.status);
     d.cuModuleUnload(mod);
     d.cuCtxDestroy(ctx);
     dlclose(d.lib);
     free(ptx);
 
-    if (!ok) {
-        printf("FAIL ptx_load device result != Perl reference "
-               "0:10,11,12,13,14,15\n");
-        return 5;
+    if (rc != 0) {
+        printf("FAIL ptx_load rc=%d\n", rc);
+        return rc;
     }
     printf("PASS ptx_load raw PTX via cuModuleLoadData/cuLaunchKernel, "
-           "device output == Perl reference\n");
+           "all vectors byte-identical to Perl reference\n");
     return 0;
 }

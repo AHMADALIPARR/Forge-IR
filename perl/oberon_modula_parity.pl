@@ -145,6 +145,9 @@ print "borrow_vectors=$vpass/", scalar(@vectors), "\n";
 # toolchain presence, exact
 for my $tool (qw(gm2 obnc)) {
     my $path = `command -v $tool 2>/dev/null`; chomp $path;
+    if (!$path && -x "$ENV{HOME}/workspace/.tools/obnc/bin/$tool") {
+        $path = "$ENV{HOME}/workspace/.tools/obnc/bin/$tool";
+    }
     print "$tool=", ($path ? $path : "absent_no_compile_claim"), "\n";
 }
 

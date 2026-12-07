@@ -4,9 +4,12 @@
    status codes identical to isa/array.inc, isa/borrow.inc,
    isa/array_rtx.h and v2/ABI-LOCK.md (96-byte record).
    No dynamic allocation: fixed buffers only, no Texts import.
-   LONGINT fields follow backend/oberon/IR.Mod; OBNC 0.17.2
-   rejects LONGINT (measured on IR.Mod), so this module needs
-   an Oberon-07 compiler with 64-bit LONGINT or a hi/lo split. *)
+   64-bit fields are INTEGER: build OBNC 0.17.2 with
+   --c-int-type=longlong so INTEGER is 64-bit (verified:
+   9223372036854775807 + 1 wraps to -9223372036854775808).
+   OBNC has no LONGINT type. Offset constants below are the
+   canonical 96-byte layout; the native Oberon record is not
+   claimed byte-identical to it. *)
 MODULE ForgeElf;
 
 CONST
@@ -56,20 +59,20 @@ CONST
 
 TYPE
   Descriptor* = RECORD
-    regionId*:     LONGINT;  (* +0  *)
-    baseSlot*:     LONGINT;  (* +8  *)
-    offset*:       LONGINT;  (* +16 *)
-    shapePtr*:     LONGINT;  (* +24 *)
-    stridePtr*:    LONGINT;  (* +32 *)
-    len*:          LONGINT;  (* +40 *)
-    capacity*:     LONGINT;  (* +48 *)
-    span*:         LONGINT;  (* +56 *)
+    regionId*:     INTEGER;  (* +0  *)
+    baseSlot*:     INTEGER;  (* +8  *)
+    offset*:       INTEGER;  (* +16 *)
+    shapePtr*:     INTEGER;  (* +24 *)
+    stridePtr*:    INTEGER;  (* +32 *)
+    len*:          INTEGER;  (* +40 *)
+    capacity*:     INTEGER;  (* +48 *)
+    span*:         INTEGER;  (* +56 *)
     borrowState*:  INTEGER;  (* +64 *)
     mode*:         INTEGER;  (* +68 *)
     rank*:         INTEGER;  (* +72 *)
     sharedCount*:  INTEGER;  (* +76 *)
-    generationId*: LONGINT;  (* +80 *)
-    memoTag*:      LONGINT   (* +88 *)
+    generationId*: INTEGER;  (* +80 *)
+    memoTag*:      INTEGER   (* +88 *)
   END;
 
   Handle* = RECORD
@@ -83,71 +86,92 @@ VAR
   emitError*: BOOLEAN;
 
 PROCEDURE ValidateBounds*(VAR d: Descriptor): INTEGER;
+VAR r: INTEGER;
 BEGIN
-  IF d.rank > MaxRank THEN RETURN StatusBounds END;
-  IF d.len > d.capacity THEN RETURN StatusBounds END;
-  IF d.span > d.capacity THEN RETURN StatusBounds END;
+  r := StatusOk;
+  IF d.rank > MaxRank THEN r := StatusBounds END;
+  IF d.len > d.capacity THEN r := StatusBounds END;
+  IF d.span > d.capacity THEN r := StatusBounds END;
   (* baseSlot + span must not wrap: signed view of the u64 check,
      negative base or span is out of the slot arena *)
-  IF (d.baseSlot < 0) OR (d.span < 0) THEN RETURN StatusBounds END;
-  RETURN StatusOk
+  IF (d.baseSlot < 0) OR (d.span < 0) THEN r := StatusBounds END;
+  RETURN r
 END ValidateBounds;
 
 PROCEDURE AcquireRO*(VAR h: Handle): INTEGER;
+VAR r: INTEGER;
 BEGIN
   IF h.desc.borrowState = Owned THEN
     h.desc.borrowState := BorrowRO;
     h.desc.sharedCount := 1;
-    RETURN StatusOk
+    r := StatusOk
   ELSIF h.desc.borrowState = BorrowRO THEN
     INC(h.desc.sharedCount);
-    RETURN StatusOk
+    r := StatusOk
   ELSE
-    RETURN StatusBorrow
-  END
+    r := StatusBorrow
+  END;
+  RETURN r
 END AcquireRO;
 
 PROCEDURE AcquireRW*(VAR h: Handle): INTEGER;
+VAR r: INTEGER;
 BEGIN
-  IF h.desc.borrowState # Owned THEN RETURN StatusBorrow END;
-  h.desc.borrowState := BorrowRW;
-  RETURN StatusOk
+  IF h.desc.borrowState # Owned THEN
+    r := StatusBorrow
+  ELSE
+    h.desc.borrowState := BorrowRW;
+    r := StatusOk
+  END;
+  RETURN r
 END AcquireRW;
 
 PROCEDURE Release*(VAR h: Handle): INTEGER;
+VAR r: INTEGER;
 BEGIN
   IF h.desc.borrowState = BorrowRO THEN
     DEC(h.desc.sharedCount);
     IF h.desc.sharedCount = 0 THEN h.desc.borrowState := Owned END;
-    RETURN StatusOk
+    r := StatusOk
   ELSIF h.desc.borrowState = BorrowRW THEN
     h.desc.borrowState := Owned;
     INC(h.desc.generationId);
-    RETURN StatusOk
+    r := StatusOk
   ELSE
-    RETURN StatusBorrow
-  END
+    r := StatusBorrow
+  END;
+  RETURN r
 END Release;
 
-PROCEDURE Consume*(VAR h: Handle; token: LONGINT): INTEGER;
+PROCEDURE Consume*(VAR h: Handle; token: INTEGER): INTEGER;
+VAR r: INTEGER;
 BEGIN
-  IF h.desc.borrowState # Owned THEN RETURN StatusBorrow END;
-  IF token # h.desc.generationId THEN RETURN StatusBorrow END;
-  IF h.capability < CapProved THEN RETURN StatusBorrow END;
-  h.desc.borrowState := Consumed;
-  INC(h.desc.generationId);
-  RETURN StatusOk
+  IF (h.desc.borrowState # Owned)
+     OR (token # h.desc.generationId)
+     OR (h.capability < CapProved) THEN
+    r := StatusBorrow
+  ELSE
+    h.desc.borrowState := Consumed;
+    INC(h.desc.generationId);
+    r := StatusOk
+  END;
+  RETURN r
 END Consume;
 
 PROCEDURE RangesCompatible*(VAR a, b: Descriptor): BOOLEAN;
+VAR r: BOOLEAN;
 BEGIN
-  IF a.regionId # b.regionId THEN RETURN TRUE END;
-  IF (a.baseSlot + a.span <= b.baseSlot)
+  IF a.regionId # b.regionId THEN
+    r := TRUE
+  ELSIF (a.baseSlot + a.span <= b.baseSlot)
      OR (b.baseSlot + b.span <= a.baseSlot) THEN
-    RETURN TRUE
+    r := TRUE
+  ELSE
+    r := (a.borrowState # BorrowRW) & (b.borrowState # BorrowRW)
   END;
-  RETURN (a.borrowState # BorrowRW) & (b.borrowState # BorrowRW)
+  RETURN r
 END RangesCompatible;
+
 
 (* DAG seal gate: exact structural counts, acyclicity is sealed
    host-side by perl/dag_seal.pl before any lowering. *)
@@ -178,7 +202,8 @@ END EmitStr;
 PROCEDURE EmitInt(n: INTEGER);
 VAR digits: ARRAY 12 OF CHAR; i, m: INTEGER;
 BEGIN
-  IF n = 0 THEN EmitCh("0"); RETURN END;
+  IF n = 0 THEN EmitCh("0") END;
+  IF n # 0 THEN
   IF n < 0 THEN EmitCh("-"); n := -n END;
   i := 0;
   WHILE n > 0 DO
@@ -188,6 +213,7 @@ BEGIN
   END;
   WHILE i > 0 DO DEC(i); EmitCh(digits[i]) END;
   m := 0 (* silence unused-path warnings in strict compilers *)
+  END
 END EmitInt;
 
 (* Emit the static write/exit ELF64 harness as NASM text into

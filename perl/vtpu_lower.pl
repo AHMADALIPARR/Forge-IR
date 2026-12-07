@@ -5,13 +5,19 @@
 #   (vtpu (tile ROWS COLS) (in N...) (weights N...) (expect N...))
 # out[j] = sum_i in[i] * weights[i*COLS+j], checked signed-64.
 # Gate order, hard fail before emission:
+#   0. Racket hard pre-check: frontend/grammar.rkt oracle sanity
+#      (21 productions, FIRST sets) plus vtpu form validation (exact
+#      sections, tile dims 1..64, lengths, signed-64 literals,
+#      ternary weights). Rejection aborts before Perl ever runs.
 #   1. Perl exact BigInt evaluation; expect must match byte-for-byte.
 #   2. Per-module ATS proof term: each out[j] as eval(Plus(Times...))
 #      over proof/ForgeSexpr.sats; patscc -tcats must exit 0.
 #   3. Only then emit C++ including v2/forge_vtpu.hpp with handles at
 #      capability kCapProved (the ATS gate is what earns PROVED).
 # Usage:
-#   vtpu_lower.pl                  self-test: gate+emit+compile+run
+#   vtpu_lower.pl                  self-test: gates+emit+compile+run,
+#                                  reject cases, 18-vector parity sweep
+#   vtpu_lower.pl --parity         18 parity vectors through lowering
 #   vtpu_lower.pl IN.sexpr OUT.cpp gate+emit (proof term beside OUT)
 use strict;
 use warnings;
@@ -20,17 +26,124 @@ use FindBin qw($Bin);
 use File::Basename qw(dirname basename);
 use File::Path qw(make_path);
 use File::Spec ();
+use File::Temp qw(tempdir);
 
 my $ROOT = dirname($Bin);
 my $I64_MIN = Math::BigInt->new('-9223372036854775808');
 my $I64_MAX = Math::BigInt->new('9223372036854775807');
 
-sub die_gate { die "vtpu_lower gate: $_[0]\n" }
+sub die_gate { $! = 0; $? = 0; die "vtpu_lower gate: $_[0]\n" }
 sub check_i64 {
     my ($v) = @_;
     die_gate("overflow: $v outside signed 64")
         if $v->bcmp($I64_MIN) < 0 || $v->bcmp($I64_MAX) > 0;
     return $v;
+}
+
+# ---------- stage 0: Racket grammar hard pre-check ----------
+# Checker is generated once per process into a temp dir; it requires
+# the canonical frontend/grammar.rkt and validates the input datum
+# against the vtpu tile form, mirroring load_tile below. Sketch forms
+# (define/require/defmacro) have no vtpu production and are rejected
+# here, before Perl evaluation, ATS, or any emission.
+sub find_racket {
+    return $ENV{FORGE_RACKET} if $ENV{FORGE_RACKET} && -x $ENV{FORGE_RACKET};
+    for my $dir (split /:/, $ENV{PATH} // '') {
+        return "$dir/racket" if -x "$dir/racket";
+    }
+    my $fb = "$ENV{HOME}/workspace/.tools/racket/bin/racket";
+    return $fb if -x $fb;
+    die_gate("racket not found (set FORGE_RACKET)");
+}
+my $RACKET_TMP;
+my $RACKET_CHECKER;
+sub racket_checker {
+    return $RACKET_CHECKER if $RACKET_CHECKER;
+    my $grammar_rkt = "$ROOT/frontend/grammar.rkt";
+    die_gate("grammar module not found: $grammar_rkt") unless -f $grammar_rkt;
+    my $src = <<'RKT';
+#lang racket/base
+(require (file "__GRAMMAR_RKT__"))
+(define (reject msg)
+  (eprintf "REJECT racket-precheck: ~a\n" msg)
+  (exit 1))
+;; grammar oracle sanity: exact production count + FIRST sets present
+(unless (= (length forge-grammar) 21)
+  (reject (format "forge-grammar productions ~a != 21" (length forge-grammar))))
+(for ([nt '(statement expr type)])
+  (when (null? (first-of nt))
+    (reject (format "first-of ~a is empty" nt))))
+(define path (vector-ref (current-command-line-arguments) 0))
+(define datum
+  (call-with-input-file path
+    (lambda (port)
+      (define d (read port))
+      (when (eof-object? d) (reject "empty input"))
+      (unless (eof-object? (read port))
+        (reject "more than one top-level form"))
+      d)))
+(define (i64? x)
+  (and (exact-integer? x)
+       (<= -9223372036854775808 x 9223372036854775807)))
+(define (int-list? xs) (and (list? xs) (andmap i64? xs)))
+(unless (and (pair? datum) (list? datum) (eq? (car datum) 'vtpu))
+  (reject "top form is not vtpu"))
+(define sections (make-hash))
+(for ([form (cdr datum)])
+  (unless (and (pair? form) (list? form) (symbol? (car form)))
+    (reject (format "section ~s" form)))
+  (define h (car form))
+  (unless (memq h '(tile in weights expect))
+    (reject (format "unknown section ~a" h)))
+  (when (hash-has-key? sections h)
+    (reject (format "duplicate section ~a" h)))
+  (hash-set! sections h (cdr form)))
+(for ([h '(tile in weights expect)])
+  (unless (hash-has-key? sections h)
+    (reject (format "missing section ~a" h))))
+(define tile (hash-ref sections 'tile))
+(unless (and (= (length tile) 2) (andmap exact-integer? tile))
+  (reject "tile takes ROWS COLS"))
+(define rows (car tile)) (define cols (cadr tile))
+(unless (and (<= 1 rows 64) (<= 1 cols 64))
+  (reject (format "tile dims ~ax~a outside 1..64" rows cols)))
+(define in (hash-ref sections 'in))
+(define weights (hash-ref sections 'weights))
+(define expect (hash-ref sections 'expect))
+(unless (int-list? in) (reject "in: signed-64 integer list"))
+(unless (int-list? weights) (reject "weights: signed-64 integer list"))
+(unless (int-list? expect) (reject "expect: signed-64 integer list"))
+(unless (= (length in) rows)
+  (reject (format "in length ~a != rows ~a" (length in) rows)))
+(unless (= (length weights) (* rows cols))
+  (reject (format "weights length ~a != rows*cols ~a"
+                  (length weights) (* rows cols))))
+(unless (= (length expect) cols)
+  (reject (format "expect length ~a != cols ~a" (length expect) cols)))
+(for ([w weights])
+  (unless (<= -1 w 1)
+    (reject (format "weight ~a not ternary -1/0/+1" w))))
+(printf "racket-precheck=ok productions=~a tile=~ax~a\n"
+        (length forge-grammar) rows cols)
+RKT
+    $src =~ s/__GRAMMAR_RKT__/$grammar_rkt/;
+    $RACKET_TMP = tempdir(CLEANUP => 1);
+    $RACKET_CHECKER = "$RACKET_TMP/vtpu_precheck.rkt";
+    open my $fh, '>', $RACKET_CHECKER or die_gate("write $RACKET_CHECKER: $!");
+    print {$fh} $src or die_gate("write $RACKET_CHECKER: $!");
+    close $fh or die_gate("close $RACKET_CHECKER: $!");
+    return $RACKET_CHECKER;
+}
+sub racket_precheck {
+    my ($src) = @_;
+    my $checker = racket_checker();
+    my $input = "$RACKET_TMP/input.sexpr";
+    open my $fh, '>', $input or die_gate("write $input: $!");
+    print {$fh} $src or die_gate("write $input: $!");
+    close $fh or die_gate("close $input: $!");
+    my $rc = system(find_racket(), $checker, $input);
+    die_gate("racket pre-check rejected input; Perl/ATS/emission not run")
+        if $rc != 0;
 }
 
 # ---------- S-expression parser (atoms / lists only) ----------
@@ -210,6 +323,7 @@ CPP
 
 sub lower {
     my ($src, $out_cpp) = @_;
+    racket_precheck($src);
     my $t = load_tile($src);
     print "perl_eval=ok out=", join(',', map { $_->bstr } @{$t->{out}}), "\n";
     (my $dats = $out_cpp) =~ s/\.(?:cpp|cxx|cc)\z//;
@@ -218,6 +332,72 @@ sub lower {
     return $t;
 }
 
+# ---------- compile + run an emitted tile ----------
+sub compile_run {
+    my ($cpp, $bin) = @_;
+    my $cxx = $ENV{FORGE_CXX} // 'g++';
+    my @cc = ($cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror', '-O2',
+              "-I$ROOT/v2", $cpp, '-o', $bin);
+    system(@cc) == 0 or die_gate("compile failed: @cc");
+    open my $fh, '-|', $bin or die_gate("spawn $bin: $!");
+    my $out = do { local $/; <$fh> } // '';
+    close $fh;
+    my $rc = $?;
+    print $out;
+    die_gate("run $bin exit " . ($rc >> 8)) if $rc != 0;
+    return $out;
+}
+
+# ---------- 18 parity vectors through the full lowering ----------
+# Vectors come from the exact oracle perl/vtpu_ref.pl (tag P lines);
+# each one goes Racket pre-check -> Perl eval -> ATS patscc gate ->
+# C++ emission -> compile -> run, and the run output must carry the
+# oracle expect values byte-for-byte.
+sub parity_sweep {
+    open my $ofh, '-|', $^X, "$ROOT/perl/vtpu_ref.pl"
+        or die_gate("spawn vtpu_ref.pl: $!");
+    my @vectors;
+    while (my $line = <$ofh>) {
+        chomp $line;
+        my @f = split /\t/, $line;
+        next unless @f && $f[0] eq 'P';
+        die_gate("vtpu_ref P line fields " . scalar(@f) . " != 28")
+            unless @f == 28;
+        push @vectors, \@f;
+    }
+    close $ofh or die_gate("vtpu_ref.pl failed");
+    die_gate("parity vectors " . scalar(@vectors) . " != 18")
+        unless @vectors == 18;
+    my $tmp = tempdir(CLEANUP => 1);
+    my $pass = 0;
+    for my $v (@vectors) {
+        my (undef, $name, @rest) = @$v;
+        my @in      = @rest[0 .. 3];
+        my @weights = @rest[4 .. 19];
+        my @expect  = @rest[20 .. 23];
+        my ($cycles, $macs) = @rest[24, 25];
+        my $src = "(vtpu (tile 4 4)\n  (in @in)\n  (weights @weights)\n"
+                . "  (expect @expect))\n";
+        print "parity vector=$name\n";
+        lower($src, "$tmp/$name.cpp");
+        my $out = compile_run("$tmp/$name.cpp", "$tmp/$name");
+        my $want = "status=0 out=" . join(',', @expect)
+                 . " cycles=$cycles macs=$macs\n";
+        die_gate("parity $name output missing: $want")
+            unless index($out, $want) >= 0;
+        die_gate("parity $name missing PASS") unless $out =~ /^PASS vtpu_lower$/m;
+        $pass++;
+        print "parity $name=ok\n";
+    }
+    print "parity_vectors=18 parity_pass=$pass\n";
+    die_gate("parity pass $pass != 18") unless $pass == 18;
+}
+
+if (@ARGV == 1 && $ARGV[0] eq '--parity') {
+    parity_sweep();
+    print "PASS vtpu_lower parity\n";
+    exit 0;
+}
 if (!@ARGV) {
     my $src = <<'SEXPR';
 (vtpu (tile 4 4)
@@ -227,22 +407,36 @@ if (!@ARGV) {
 SEXPR
     make_path("$ROOT/build");
     lower($src, "$ROOT/build/vtpu_lower.cpp");
-    my $cxx = $ENV{FORGE_CXX} // 'g++';
-    my @cc = ($cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror', '-O2',
-              "-I$ROOT/v2", "$ROOT/build/vtpu_lower.cpp",
-              '-o', "$ROOT/build/vtpu_lower");
-    system(@cc) == 0 or die_gate("compile failed: @cc");
+    compile_run("$ROOT/build/vtpu_lower.cpp", "$ROOT/build/vtpu_lower");
     print "compile=exit0\n";
-    system("$ROOT/build/vtpu_lower") == 0 or die_gate("run failed");
-    # Reject path: non-ternary weight must die before any emission.
-    my $bad = $src =~ s/weights 1/weights 2/r;
-    my $ok = eval { load_tile($bad); 1 };
-    die_gate("non-ternary weight was accepted") if $ok;
-    print "reject_non_ternary=ok\n";
+    # Reject paths: every case must die at a gate with no C++ and no
+    # proof term emitted. Racket-stage cases never reach Perl eval;
+    # expect_mismatch passes Racket and dies at the Perl exact gate.
+    my @rejects = (
+        ['non_ternary',      $src =~ s/weights 1/weights 2/r],
+        ['top_define',       "(define x 1)\n"],
+        ['unknown_section',  $src =~ s/\(expect/(frobnicate/r],
+        ['length_mismatch',  $src =~ s/\(in 3 -5 8 2\)/(in 3 -5 8)/r],
+        ['literal_overflow', $src =~ s/\(in 3/(in 9223372036854775808/r],
+        ['trailing_form',    $src . "(define y 2)\n"],
+        ['expect_mismatch',  $src =~ s/\(expect -3/(expect -4/r],
+    );
+    my $rtmp = tempdir(CLEANUP => 1);
+    for my $case (@rejects) {
+        my ($name, $bad) = @$case;
+        my $out = "$rtmp/reject_$name.cpp";
+        my $ok = eval { lower($bad, $out); 1 };
+        die_gate("reject case $name was accepted") if $ok;
+        (my $dats = $out) =~ s/\.cpp\z/.dats/;
+        die_gate("reject case $name emitted $out") if -e $out;
+        die_gate("reject case $name emitted $dats") if -e $dats;
+        print "reject_$name=ok\n";
+    }
+    parity_sweep();
     print "PASS vtpu_lower self-test\n";
     exit 0;
 }
-die "usage: vtpu_lower.pl [IN.sexpr OUT.cpp]\n" unless @ARGV == 2;
+die "usage: vtpu_lower.pl [--parity | IN.sexpr OUT.cpp]\n" unless @ARGV == 2;
 open my $fh, '<', $ARGV[0] or die_gate("read $ARGV[0]: $!");
 local $/;
 my $src = <$fh>;

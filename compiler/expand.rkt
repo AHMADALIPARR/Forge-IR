@@ -167,7 +167,7 @@
   (define output "module.fir")
   (command-line
    #:program "forge-expand"
-   #:args (source [target])
+   #:args (source . rest)
    (set! input source)
-   (when target (set! output target)))
+   (when (pair? rest) (set! output (car rest))))
   (compile-forge input output))

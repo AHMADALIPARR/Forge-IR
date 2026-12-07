@@ -1,0 +1,266 @@
+// FORGE grammar v0.1 -- locked extraction
+// Source: grammar/grammar.ebnf lines 1-37 and 1247-1466, verbatim.
+// Lines 39-1246 (Racket sketches) are quarantined in docs/sketches/.
+// Note: lines 1247-1258 are the tail of the last sketch fragment;
+// the clean final modules begin at source line 1260 (lexer module).
+// --- begin grammar.ebnf:1-37 ---
+Copyright (C) 2026 ERRANT DIGITAL INSTITUTE OF TECHNOLOGY (SEIT NGO) % SNAPKITTY COLLECTIVE
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+// See LICENSE-AGPL and LICENSE-COMMERCIAL in this repository for license terms.
+
+program := module-decl type-section functor-section* program-decl
+module-decl := "MODULE" IDENT
+type-section := "TYPE" (type-def)+
+type-def := IDENT "=" "UNSIGNED" NUMBER
+functor := "FUNCTOR" IDENT accept* return? body
+accept := "ACCEPT" type-ident IDENT
+return := "RETURN" type-ident
+body := execute-block prove-block
+execute-block := "EXECUTE" statement* "END"
+prove-block := "PROVE" assertion* "END"
+statement := let-stmt | invoke-stmt | expr-into-stmt | assert-stmt
+let-stmt := "LET" IDENT "BE" expr
+invoke-stmt := "INVOKE" IDENT ("WITH" expr ("," expr)*)?
+assert-stmt := "ASSERT" expr
+expr-into := expr "INTO" target (target := "RESULT" | IDENT)
+expr := comparison
+comparison := additive (("EQUALS"|"NOT-EQUALS"|"LESS-THAN"|"GREATER-THAN") additive)?
+additive := multiplicative (("PLUS"|"MINUS") multiplicative)*
+multiplicative := primary (("TIMES"|"DIVIDED-BY"|"REMAINDER") primary)*
+primary := NUMBER | IDENT | "RESULT" | "(" expr ")"
+
+(forge-ir (version 1) (module Arithmetic)
+  (types (Word (unsigned 64)))
+  (functor Multiply ((a Word) (b Word)) Word
+    (exec
+      (into result (times (ref a) (ref b))))
+    (prove
+      (assert (equals result (times (ref a) (ref b))))))
+  (program Main
+    (let x (unsigned 64) (lit 12))
+    (let y (unsigned 64) (lit 8))
+    (invoke Multiply (ref x) (ref y))
+    (assert (equals result (lit 96)))))
+// --- end grammar.ebnf:1-37 ---
+// --- begin grammar.ebnf:1247-1466 ---
+                  (and e
+                       (let ([ty (if (eq? (tok-type (peek)) 'AS)
+                                     (begin (advance!) (parse-type))
+                                     #f)])
+                         (and (or (not ty) ty)
+                              (Let (string->symbol (tok-lexeme nm)) ty e (loc-of start)))))))))))
+
+(define (analyze src)
+  (define-values (toks ld) (lex-source src))
+  (define-values (ast pd) (parse-tokens toks))
+  (check-equal? (append ld pd) '())
+  (analyze-program ast))
+
+#lang racket/base
+(require "tokens.rkt" "diagnostics.rkt")
+(provide lex-source token-dump-line)
+
+;; Native FORGE lexer. Hand-written scanner: no regular expressions,
+;; character-by-character with line/column tracking.
+
+(define (token-dump-line t)
+  (format "TOKEN ~a ~a:~a ~s" (tok-type t) (tok-line t) (tok-col t) (tok-lexeme t)))
+
+(define (lex-source src)
+  (define len (string-length src))
+  (define diags '())
+  (define (add-diag! msg line col)
+    (set! diags (cons (diag 'lex 'error msg line col 1) diags)))
+  (define-values (toks-rev _line _col)
+    (let loop ([i 0] [line 1] [col 1] [acc '()])
+      (cond
+        [(>= i len) (values acc line col)]
+        [else
+         (define c (string-ref src i))
+         (cond
+           [(char=? c #\newline) (loop (add1 i) (add1 line) 1 acc)]
+           [(char-whitespace? c) (loop (add1 i) line (add1 col) acc)]
+           [(char=? c #\#)
+            (let skip ([j (add1 i)])
+              (cond
+                [(>= j len) (values acc line col)]
+                [(char=? (string-ref src j) #\newline) (loop j line col acc)]
+                [else (skip (add1 j))]))]
+           [(char-numeric? c)
+            (let scan ([j i])
+              (if (or (>= j len)
+                      (not (or (char-numeric? (string-ref src j))
+                               (char=? (string-ref src j) #\_))))
+                  (let ([lex (substring src i j)])
+                    (loop j line (+ col (- j i))
+                          (cons (tok 'NUMBER lex line col (- j i)) acc)))
+                  (scan (add1 j))))]
+           [(or (char-alphabetic? c) (char=? c #\_))
+            (let scan ([j i])
+              (if (or (>= j len)
+                      (not (or (char-alphabetic? (string-ref src j))
+                               (char-numeric? (string-ref src j))
+                               (char=? (string-ref src j) #\_))))
+                  (let* ([lex (substring src i j)]
+                         [sym (string->symbol lex)]
+                         [type (if (keyword? sym) sym 'IDENT)])
+                    (loop j line (+ col (- j i))
+                          (cons (tok type lex line col (- j i)) acc)))
+                  (scan (add1 j))))]
+           [(char=? c #\,) (loop (add1 i) line (add1 col) (cons (tok 'COMMA "," line col 1) acc))]
+           [(char=? c #\() (loop (add1 i) line (add1 col) (cons (tok 'LPAREN "(" line col 1) acc))]
+           [(char=? c #\)) (loop (add1 i) line (add1 col) (cons (tok 'RPAREN ")" line col 1) acc))]
+           [(char=? c #\=) (loop (add1 i) line (add1 col) (cons (tok 'EQSIGN "=" line col 1) acc))]
+           [else
+            (add-diag! (format "unexpected character '~a'" c) line col)
+            (values acc line col)])])))
+  (define eof-line (if (null? toks-rev) 1 (tok-line (car toks-rev))))
+  (define eof-col (if (null? toks-rev) 1 (tok-col (car toks-rev))))
+  (define toks (reverse (cons (tok 'EOF "" eof-line eof-col 0) toks-rev)))
+  (values toks diags))
+
+#lang racket/base
+(provide (struct-out tok) forge-keyword? forge-keywords punctuation-token?)
+
+(struct tok (type lexeme line col span) #\:transparent)
+
+(define forge-keywords
+  '(MODULE TYPE FUNCTOR PROGRAM ACCEPT RETURN EXECUTE PROVE END
+    LET BE AS INVOKE WITH ASSERT INTO RESULT
+    UNSIGNED BOOLEAN
+    EQUALS NOT-EQUALS LESS-THAN GREATER-THAN
+    TIMES DIVIDED-BY REMAINDER PLUS MINUS))
+
+(define keyword-table
+  (let ([h (make-hash)])
+    (for ([k forge-keywords]) (hash-set! h k #t))
+    h))
+
+(define (forge-keyword? s) (if (hash-ref keyword-table s #f) #t #f))
+(define (punctuation-token? t) (memq t '(COMMA LPAREN RPAREN EQSIGN EOF)))
+
+#lang racket/base
+(provide (struct-out diag) diag-error? error->string)
+
+(struct diag (stage severity message line col span) #\:transparent)
+
+(define (diag-error? d) (eq? (diag-severity d) 'error))
+
+(define (error->string d src)
+  (format "~a:~a:~a: [~a] ~a"
+          src (diag-line d) (diag-col d) (diag-stage d) (diag-message d)))
+
+#lang racket/base
+(provide (struct-out src-loc)
+         (struct-out Program) (struct-out TypeDef) (struct-out Main)
+         (struct-out NamedType) (struct-out UnsignedT) (struct-out BoolT)
+         (struct-out Param) (struct-out Functor)
+         (struct-out Let) (struct-out Invoke) (struct-out Assert) (struct-out ExprInto)
+         (struct-out Num) (struct-out Ref) (struct-out ResultRef)
+         (struct-out Bin) (struct-out Cmp)
+         node-loc ast->sexpr)
+
+(struct src-loc (line col span) #\:transparent)
+
+(struct Program (module types functors main loc) #\:transparent)
+(struct TypeDef (name width loc) #\:transparent)
+(struct Main (name body loc) #\:transparent)
+
+(struct NamedType (name loc) #\:transparent)
+(struct UnsignedT (width loc) #\:transparent)
+(struct BoolT (loc) #\:transparent)
+
+(struct Param (name type loc) #\:transparent)
+(struct Functor (name params ret body prove loc) #\:transparent)
+
+(struct Let (name type expr loc) #\:transparent)
+(struct Invoke (name args loc) #\:transparent)
+(struct Assert (expr loc) #\:transparent)
+(struct ExprInto (expr target loc) #\:transparent)
+
+(struct Num (value loc) #\:transparent)
+(struct Ref (name loc) #\:transparent)
+(struct ResultRef (loc) #\:transparent)
+(struct Bin (op lhs rhs loc) #\:transparent)
+(struct Cmp (op lhs rhs loc) #\:transparent)
+
+(define (node-loc e) ...)
+
+(define (ast->sexpr a) ...)
+
+(define (t->s t)
+  (cond
+    [(NamedType? t) `(type ,(NamedType-name t))]
+    [(UnsignedT? t) `(unsigned ,(UnsignedT-width t))]
+    [(BoolT? t) '(bool)]))
+
+(define (e->s e)
+  (cond
+    [(Num? e) `(lit ,(Num-value e))]
+    [(Ref? e) `(ref ,(Ref-name e))]
+    [(ResultRef? e) '(result)]
+    [(Bin? e) `(,(Bin-op e) ,(e->s (Bin-lhs e)) ,(e->s (Bin-rhs e)))]
+    [(Cmp? e) `(,(Cmp-op e) ,(e->s (Cmp-lhs e)) ,(e->s (Cmp-rhs e)))]))
+
+(define (s->s s)
+  (cond
+    [(Let? s) `(let ,(Let-name s) ,(if (Let-type s) (t->s (Let-type s)) #f) ,(e->s (Let-expr s)))]
+    [(Invoke? s) `(invoke ,(Invoke-name s) ,@(map e->s (Invoke-args s)))]
+    [(Assert? s) `(assert ,(e->s (Assert-expr s)))]
+    [(ExprInto? s) `(into ,(ExprInto-target s) ,(e->s (ExprInto-expr s)))]))
+
+(define (ast->sexpr a)
+  (cond
+    [(Program? a)
+     `(program ,(Program-module a)
+               (types ,@(map (lambda (td) `(,(TypeDef-name td) (unsigned ,(TypeDef-width td)))) (Program-types a)))
+               ,@(map (lambda (f)
+                        `(functor ,(Functor-name f)
+                                  (accepts ,@(map (lambda (p) `(,(Param-name p) ,(t->s (Param-type p)))) (Functor-params f)))
+                                  (return ,(if (Functor-ret f) (t->s (Functor-ret f)) #f))
+                                  (exec ,@(map s->s (Functor-body f)))
+                                  (prove ,@(map e->s (Functor-prove f)))))
+                      (Program-functors a))
+               (entry ,(Main-name (Program-main a))
+                      ,@(map s->s (Main-body (Program-main a)))))]
+    [else '()]))
+
+#lang racket/base
+(provide forge-grammar first-of)
+
+;; Normative grammar of FORGE v0.1, mirrored by syntax/parser.rkt.
+;; Each production names the parser function that implements it.
+
+(define forge-grammar
+  '((program ::= module-decl type-section functor-section* program-section)
+    (module-decl ::= "MODULE" IDENT)
+    (type-section ::= ["TYPE" type-def+])
+    (type-def ::= IDENT "=" "UNSIGNED" NUMBER)
+    (functor-section::= "FUNCTOR" IDENT accept* return? exec-block prove-block "END")
+    (accept ::= "ACCEPT" type IDENT)
+    (return ::= "RETURN" type)
+    (exec-block ::= "EXECUTE" statement* "END")
+    (prove-block ::= "PROVE" contract-expr* "END")
+    (program-section::= "PROGRAM" IDENT statement* "END")
+    (statement ::= let-stmt / invoke-stmt / assert-stmt / into-stmt)
+    (let-stmt ::= "LET" IDENT "BE" expr ["AS" type])
+    (invoke-stmt ::= "INVOKE" IDENT ["WITH" expr ("," expr)*])
+    (assert-stmt ::= "ASSERT" expr)
+    (into-stmt ::= expr "INTO" target)
+    (target ::= "RESULT" / IDENT)
+    (expr ::= arith [comparison-op arith])
+    (arith ::= term (("PLUS"/"MINUS") term)*)
+    (term ::= factor (("TIMES"/"DIVIDED-BY"/"REMAINDER") factor)*)
+    (factor ::= NUMBER / IDENT / "RESULT" / "(" expr ")")
+    (type ::= "UNSIGNED" NUMBER / "BOOLEAN" / IDENT)))
+
+(define first-sets
+  '((statement . (LET INVOKE ASSERT NUMBER IDENT RESULT LPAREN))
+    (expr . (NUMBER IDENT RESULT LPAREN))
+    (type . (UNSIGNED BOOLEAN IDENT))))
+
+(define (first-of nt)
+  (cond
+    [(assoc nt first-sets) => cdr]
+    [else '()]))
+// --- end grammar.ebnf:1247-1466 ---

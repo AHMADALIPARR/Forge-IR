@@ -1,0 +1,12 @@
+FORGE BUILD RECEIPT 1
+input=tests/fixtures/multiply.sexpr
+input_sha256=e08bc96765cc5f2aef937efad9c7fb82c40d3d107471896c5838ebbcde2cdddd
+asm=build/multiply.asm
+asm_sha256=2cf45180a013c47ddb16c41990a4b0c175d5598c94ce19abc37aef6d7f1bc1bd
+elf=build/multiply.elf
+elf_sha256=31316306c698f43c2801da2f06b5a92653fac5ed6fecddd3ca1490731356638a
+elf_bytes=8544
+expected_result=96
+ats_gate=patscc -tcats proof/ForgeSexpr.sats proof/ForgeSexpr.dats exit 0
+link=ld -s --build-id=none (static ELF64, write/exit syscalls only)
+

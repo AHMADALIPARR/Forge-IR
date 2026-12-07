@@ -1,0 +1,12 @@
+(forge-ir (version 1) (module Arithmetic)
+  (types (Word (unsigned 64)))
+  (functor Multiply ((a Word) (b Word)) Word
+    (exec
+      (into result (times (ref a) (ref b))))
+    (prove
+      (assert (equals result (times (ref a) (ref b))))))
+  (program Main
+    (let x (unsigned 64) (lit 12))
+    (let y (unsigned 64) (lit 8))
+    (invoke Multiply (ref x) (ref y))
+    (assert (equals result (lit 96)))))

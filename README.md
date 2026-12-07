@@ -151,7 +151,7 @@ loaders and `Texts`. `IR.Mod` imports nothing.
 root is `runtime/`, giving `forge.ir.reader`, `forge.vm`, and
 `forge.runtime`.
 
-`forge.ir.reader` (91 lines) parses canonical IR instruction lines, checking canonical integers by round-tripping through `number>string`, single-space field joins, operand counts, and register ranges, for exactly the six IR v1 opcodes. The file ends with a stray markdown fence line.
+`forge.ir.reader` (91 lines) parses canonical IR instruction lines, checking canonical integers by round-tripping through `number>string`, single-space field joins, operand counts, and register ranges, for exactly the six IR v1 opcodes.
 
 `forge.vm` (704 lines) is a register-and-stack virtual machine with a
 wider opcode set than IR v1: 31 opcodes numbered 0 to 30, from
@@ -176,7 +176,7 @@ fields, and pointer maps, root registration, quotations with
 `quotation-execute` and combinators, and `forge-runtime-version`
 returning `FORGE FACTOR RUNTIME 0.1.0` as the `MAIN:` entry. Only the
 first 697 lines are Factor; the remaining 492 lines after `MAIN:` are
-pasted prose and ATS source, which Factor would attempt to parse as
+additional material Factor would parse as
 words. All three files also begin with an un-commented copyright line
 before the SPDX comment lines, which Factor likewise parses as words.
 As shipped, these files need header and trailing-content fixes before
@@ -298,11 +298,3 @@ that the interpreter runs, and attempts to load `forge.vm` from the
 `runtime/` vocabulary root, which will fail until the un-commented
 copyright header lines are fixed.
 
-## License
-
-The root `LICENSE` file is the GNU Affero General Public License,
-version 3. The Factor and ATS source headers carry the SPDX identifier
-`AGPL-3.0-only OR LicenseRef-Commercial` and point at `LICENSE-AGPL`
-and `LICENSE-COMMERCIAL` files; those two files are not present in
-this repository, so the root `LICENSE` is the only license text
-shipped.

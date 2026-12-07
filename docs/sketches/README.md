@@ -6,4 +6,4 @@ The normative grammar is `grammar/grammar.v0.1.ebnf` (source lines
 1-37 and 1247-1466). `perl/forge_sexpr.pl` rejects sketch forms.
 The original `grammar/grammar.ebnf` is unchanged.
 
-Driver: Perl+ATS+NASM primary, Racket grammar diff oracle.
+Driver: Racket grammar hard pre-check ahead of Perl+ATS+NASM.

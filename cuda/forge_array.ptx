@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SnapKitty-Opaque-1.0
+// Hand-written PTX mirror of cuda/array_rtx.cu forge_array_gather.
+// Descriptor layout: isa/array_rtx.h / isa/array.inc, 96 bytes.
+//   offset +16 s64, len +40 u64, capacity +48, span +56,
+//   borrow_state +64 u32 (OWNED=0 SHARED=1 MUT=2 CONSUMED=3),
+//   rank +72 u32 (max 8), generation_id +80 u64.
+// status: 0 ok (written by i==0), 71 borrow/generation/bounds violation.
+// NOT assembled here: ptxas absent on host. No SASS/cubin claim.
+// Load route when toolchain exists: cuModuleLoadData / ptxas -arch=sm_86.
+.version 7.0
+.target sm_86
+.address_size 64
+
+.visible .entry forge_array_gather(
+    .param .u64 desc_ptr,
+    .param .u64 data_ptr,
+    .param .u64 shape_ptr,
+    .param .u64 strides_ptr,
+    .param .u64 expect_gen,
+    .param .u64 out_ptr,
+    .param .u64 status_ptr
+)
+{
+    .reg .pred %p<16>;
+    .reg .b32  %r<16>;
+    .reg .b64  %rd<32>;
+
+    ld.param.u64 %rd1, [desc_ptr];
+    ld.param.u64 %rd2, [data_ptr];
+    ld.param.u64 %rd3, [shape_ptr];
+    ld.param.u64 %rd4, [strides_ptr];
+    ld.param.u64 %rd5, [expect_gen];
+    ld.param.u64 %rd6, [out_ptr];
+    ld.param.u64 %rd7, [status_ptr];
+    cvta.to.global.u64 %rd1, %rd1;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvta.to.global.u64 %rd3, %rd3;
+    cvta.to.global.u64 %rd4, %rd4;
+    cvta.to.global.u64 %rd6, %rd6;
+    cvta.to.global.u64 %rd7, %rd7;
+
+    // borrow_state at +64: OWNED(0) or SHARED(1) only
+    ld.global.u32 %r1, [%rd1+64];
+    setp.eq.u32 %p1, %r1, 0;
+    setp.eq.u32 %p2, %r1, 1;
+    or.pred %p3, %p1, %p2;
+    @!%p3 bra FAIL;
+
+    // generation_id at +80 must equal expect_gen
+    ld.global.u64 %rd8, [%rd1+80];
+    setp.ne.u64 %p1, %rd8, %rd5;
+    @%p1 bra FAIL;
+
+    // rank +72 <= 8, len +40 <= capacity +48, span +56 <= capacity
+    ld.global.u32 %r2, [%rd1+72];
+    setp.gt.u32 %p1, %r2, 8;
+    @%p1 bra FAIL;
+    ld.global.u64 %rd9,  [%rd1+40];
+    ld.global.u64 %rd10, [%rd1+48];
+    ld.global.u64 %rd11, [%rd1+56];
+    setp.gt.u64 %p1, %rd9, %rd10;
+    @%p1 bra FAIL;
+    setp.gt.u64 %p1, %rd11, %rd10;
+    @%p1 bra FAIL;
+
+    // i = blockIdx.x * blockDim.x + threadIdx.x
+    mov.u32 %r3, %ctaid.x;
+    mov.u32 %r4, %ntid.x;
+    mov.u32 %r5, %tid.x;
+    mul.lo.u32 %r3, %r3, %r4;
+    add.u32 %r3, %r3, %r5;
+    cvt.u64.u32 %rd12, %r3;
+    setp.ge.u64 %p1, %rd12, %rd9;
+    @%p1 bra DONE;
+
+    // idx = offset (+16 s64); rem = i; a = rank-1 downto 0
+    ld.global.s64 %rd13, [%rd1+16];
+    mov.u64 %rd14, %rd12;
+    cvt.s32.u32 %r6, %r2;
+    sub.s32 %r6, %r6, 1;
+
+LOOP:
+    setp.lt.s32 %p1, %r6, 0;
+    @%p1 bra LOOP_DONE;
+    cvt.s64.s32 %rd15, %r6;
+    shl.b64 %rd15, %rd15, 3;
+    add.u64 %rd16, %rd3, %rd15;
+    ld.global.u64 %rd17, [%rd16];
+    add.u64 %rd16, %rd4, %rd15;
+    ld.global.s64 %rd18, [%rd16];
+    setp.eq.u64 %p1, %rd17, 0;
+    mov.u64 %rd19, 0;
+    @%p1 bra NO_DIV;
+    rem.u64 %rd19, %rd14, %rd17;
+    div.u64 %rd14, %rd14, %rd17;
+NO_DIV:
+    mul.lo.s64 %rd19, %rd19, %rd18;
+    add.s64 %rd13, %rd13, %rd19;
+    sub.s32 %r6, %r6, 1;
+    bra LOOP;
+
+LOOP_DONE:
+    // 0 <= idx < capacity
+    setp.lt.s64 %p1, %rd13, 0;
+    @%p1 bra FAIL;
+    setp.ge.u64 %p1, %rd13, %rd10;
+    @%p1 bra FAIL;
+
+    // out[i] = data[idx]
+    shl.b64 %rd20, %rd13, 3;
+    add.u64 %rd20, %rd2, %rd20;
+    ld.global.s64 %rd21, [%rd20];
+    shl.b64 %rd22, %rd12, 3;
+    add.u64 %rd22, %rd6, %rd22;
+    st.global.s64 [%rd22], %rd21;
+
+    setp.ne.u64 %p1, %rd12, 0;
+    @%p1 bra DONE;
+    mov.u32 %r7, 0;
+    st.global.u32 [%rd7], %r7;
+    bra DONE;
+
+FAIL:
+    mov.u32 %r7, 71;
+    st.global.u32 [%rd7], %r7;
+
+DONE:
+    ret;
+}

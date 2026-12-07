@@ -9,7 +9,7 @@ boundary. A separate opcode engine, shipped as a prebuilt x86-64 binary
 with a validation record, exercises a fixed set of numeric invariants
 outside the IR pipeline.
 
-The v1 profile is deliberately narrow: it pins down the exact IR bytes, the checking rules on both sides of it, and the native lowering before any wider language is layered on top. Where a component has not been compiled or run, that is stated rather than implied.
+The v1 profile covers the IR bytes, the checking rules on both sides of it, and the native lowering. Components that were not compiled or run are listed as such in the measured-results section.
 
 ## Layout
 
@@ -30,6 +30,24 @@ The v1 profile is deliberately narrow: it pins down the exact IR bytes, the chec
 | `tests/fixtures/` | Source, IR, assembly, and heap-event test vectors |
 | `tests/scripts/run-conformance.sh` | End-to-end comparison script |
 | `Makefile` | `source-test`, `conformance`, and `clean` targets |
+| `grammar/grammar.ebnf` | EBNF, S-expression form, and embedded Racket modules, 1466 lines |
+| `grammar/grammar.v0.1.ebnf` | Lines 1-37 and 1247-1466 of `grammar.ebnf` |
+| `docs/sketches/` | Lines 39-1246 of `grammar.ebnf`, copied verbatim |
+| `frontend/grammar.rkt` | `forge-grammar`, `first-sets`, `first-of` |
+| `perl/driver.pl` | Racket pre-check, Perl evaluation, ATS gate, NASM, ELF run |
+| `perl/forge_sexpr.pl` | S-expression parser, canonical AST, macro expansion, evaluator, NASM emission |
+| `perl/ebnf_dag.pl` | EBNF productions as a hash-consed AST DAG with inverted leaf index |
+| `perl/dag_seal.pl` | DAG counts, Merkle root, proof-gated lowering, seccomp parity |
+| `perl/borrow_check.pl`, `perl/array_check.pl` | Borrow-state and array-descriptor checks |
+| `isa/FORGE-ISA.md` | Instruction mix and structure of `opcode-engine/engine.bin` |
+| `isa/forge.inc`, `isa/forge.asm` | NASM ABI macros and the 278-check harness |
+| `isa/borrow.inc`, `isa/array.inc` | Borrow-state and array-descriptor layouts and macros |
+| `isa/seccomp_run.c` | seccomp-bpf supervisor allowing `write`, `exit`, `exit_group` |
+| `proof/ForgeSexpr.*`, `proof/ForgeBorrow.*`, `proof/ForgeArray.*` | ATS2 relations and proof terms |
+| `isa/array_rtx.h`, `cuda/array_rtx.cu` | Array descriptor layout in C and a CUDA gather kernel source |
+| `cuda/forge_array.ptx`, `cuda/ptx_load.c` | PTX gather kernel and CUDA Driver API loader |
+| `perl/ptx_diff.pl`, `perl/array_rtx_check.pl` | PTX algorithm diff and descriptor offset check |
+| `build/` | Generated `multiply.asm`, `multiply.elf`, and build receipt |
 
 ## FORGE Core v1 source profile
 
@@ -212,10 +230,7 @@ in-bounds. Four obligations are axiomatized with `praxi` and remain
 external runtime duties: heap-wide descriptor validity, mark
 completeness, sweep soundness, and write-barrier correctness. Mark,
 sweep, and write-barrier operations are declared as external functions
-with stated invariants, not implemented in ATS. Note that
-`docs/stages-3-5.md` and `proof/README.md` both say there is no `.dats`
-implementation in the package; that text predates
-`forge_gc_kernel.dats` and is stale on that point. The collector is
+with stated invariants, not implemented in ATS. The collector is
 not formally verified: the axiomatized obligations are exactly the
 parts a complete proof would have to discharge.
 
@@ -246,6 +261,143 @@ record lists 278 invariants, each with an expected 64-bit value, and
 278 passed with exit code 0. The invariants cover checksums, hashes, number theory, sorting, matrix multiplication, and SSE2 lane operations. There is no engine source in this repository; the binary
 and the record are the artifacts.
 
+## Grammar, S-expressions, and driver
+
+`grammar/grammar.ebnf` contains an EBNF grammar (lines 5-24), an
+S-expression form of the multiply module (lines 26-37), embedded
+Racket modules, and a final grammar module (lines 1429-1466).
+`grammar/grammar.v0.1.ebnf` holds lines 1-37 and 1247-1466;
+`docs/sketches/grammar-sketches.txt` holds lines 39-1246. The original
+file is unchanged.
+
+`frontend/grammar.rkt` provides `forge-grammar` (21 productions),
+`first-sets` (3 entries), and `first-of`. Computed FIRST sets match
+the declared sets, with `LPAREN` in the declared sets corresponding
+to the `"("` terminal. Alternatives are disjoint under LL(1)
+lookahead. Production heads `functor-section::=` and
+`program-section::=` are single symbols in the data as written, as
+are the postfix forms `functor-section*`, `accept*`, `return?`,
+`statement*`, `contract-expr*`, and `type-def+`. `comparison-op` and
+`contract-expr` have no productions.
+
+`perl/forge_sexpr.pl` parses the S-expression form, prints a canonical
+AST, expands `defmacro` forms by substitution, and evaluates with
+exact integer arithmetic and signed-64 overflow checks. Inputs outside
+the v0.1 forms are rejected. It also emits NASM using the macros in
+`isa/forge.inc`. `tests/fixtures/multiply.sexpr` is the multiply
+module in S-expression form; it evaluates to 96, and its canonical
+form is byte-identical to the Racket `read`/`~s` printing of the same
+file.
+
+`perl/driver.pl` runs the stages in order: Racket grammar pre-check,
+Perl evaluation, `patscc -tcats` on `proof/ForgeSexpr.sats` and
+`proof/ForgeSexpr.dats`, NASM assembly and `ld` link, then execution
+of the resulting ELF with its exit status compared to the Perl result.
+Inputs that fail the Racket pre-check are rejected before the Perl
+stage runs and produce no ELF. The default input is
+`tests/fixtures/multiply.sexpr` and the default output is
+`build/multiply.elf`, a static ELF64 binary that exits 96. Rebuilds
+produce the same SHA-256, recorded in `build/multiply.receipt.txt`.
+
+## EBNF DAG and seal
+
+`perl/ebnf_dag.pl` parses both production sets in `grammar.ebnf`
+(21 productions each, 42 total), hash-conses the right-hand-side ASTs
+into a shared DAG of 171 nodes with 191 edges and 61 shared nodes,
+inverts the edges, and indexes each leaf terminal to the productions
+that can reach it. The AST DAG is acyclic. Recursion appears in the
+production reference graph as one strongly connected component per
+version, the expression cluster. The first production set has three
+roots and five undefined references; the v0.1 set has one root,
+`program`, and two undefined references.
+
+`perl/dag_seal.pl` computes a SHA-256 digest per node bottom-up from
+the leaves and a Merkle root over the 42 production roots. It exits 1
+if the production, node, or shared-node count differs from 42, 171,
+or 61, if a cycle is present, or if the root differs from the sealed
+value. Lowering through this script checks unsigned-64 literal
+bounds, runs the ATS gate, evaluates the prove and assert forms in
+Perl, and writes the NASM output only after those checks pass.
+`isa/seccomp_run.c` runs a static binary under a seccomp-bpf filter
+that allows `write`, `exit`, and `exit_group`; other syscalls are
+reported to the supervisor and denied, apart from the initial
+`execve` used to launch the target.
+
+## Borrow state and array descriptors
+
+`isa/borrow.inc` defines the borrow-state layout: states `OWNED`,
+`BORROWED_SHARED`, `BORROWED_MUT`, and `CONSUMED`; capability levels
+`USER`, `PROVED`, and `RING0`; and a 24-byte slot record holding a
+value, state, shared count, and generation. Macros acquire and
+release shared and mutable borrows, check read and write permission,
+consume a slot against its generation token, and cross to Ring 0 only
+from `OWNED` with a cleared prove status. `perl/borrow_check.pl`
+applies the same rules to traces and rejects double mutable borrows,
+shared/mutable aliasing, use after consume, stale tokens, leaks at
+scope exit, and Ring-0 entry without prove status.
+`proof/ForgeBorrow.sats` and `proof/ForgeBorrow.dats` define the
+transition relation in ATS2 with constructors for the legal
+transitions and impossibility lemmas for the rejected ones.
+
+`isa/array.inc` defines a 96-byte array descriptor: region, base
+slot, offset, shape and stride pointers, length, capacity, span,
+borrow state, mode, rank, shared count, generation, and memo tag.
+Mode bits record transpose, reverse, pure, and memoizable views.
+Transpose and reverse change the descriptor without copying elements.
+`perl/array_check.pl` checks shape products against unsigned-64
+bounds, length against capacity, touched ranges against the region,
+rank against a maximum of 8, and overlapping mutable borrows on the
+same region. Folds run in logical row-major order under a shared
+borrow. Memoization applies to pure nodes keyed by region, offset,
+shape, strides, mode, generation, and operation; a write bumps the
+generation, so a later lookup recomputes. `proof/ForgeArray.sats`
+and `proof/ForgeArray.dats` cover borrow-pair legality, memo
+generation identity, the purity condition, and consume-from-owned.
+
+## FORGE ISA and NASM harness
+
+`isa/FORGE-ISA.md` records the structure of
+`opcode-engine/engine.bin` from its bytes: 117487 bytes, 25377
+instructions, 65 mnemonics, 282 calls, 240 jumps, 4 returns, and 2
+syscalls. The main body calls a check routine 278 times with indices
+0 to 277 in order; the check writes `P` or `F` into a result array.
+The only syscalls are one `write` of 279 bytes and one `exit` with
+the failure count capped at 255. Memory references go to a 4 KiB
+buffer, a 64-slot array, and the result array.
+
+`isa/forge.inc` defines the corresponding NASM constants and macros:
+image size, instruction and check counts, syscall numbers, result
+bytes, memory offsets, the LCG constants, and register and slot
+mapping. `isa/forge.asm` is a harness using those macros: it zeroes
+registers, fills the buffer, runs 278 checks, writes 279 bytes, and
+exits with the failure count capped at 255. It checks identity values;
+it does not reproduce the computation in `engine.bin`.
+
+## CUDA and PTX
+
+`isa/array_rtx.h` mirrors the 96-byte array descriptor in C with
+compile-time offset and size assertions; `perl/array_rtx_check.pl`
+compares its offsets against `isa/array.inc`. `cuda/array_rtx.cu` is
+a gather kernel source that re-checks borrow state, generation, rank,
+length, span, and index bounds, writing status 71 on a violation.
+
+`cuda/forge_array.ptx` is the same gather kernel in PTX
+(`.target sm_86`). `perl/ptx_diff.pl` checks the PTX text for the
+descriptor offsets and status handling, and compares the PTX
+coordinate algorithm against a separate Perl reference on row-major,
+transpose, reverse, offset-slice, and strided cases, plus seven
+rejection cases. `cuda/ptx_load.c` loads raw PTX through the CUDA
+Driver API (`cuModuleLoadData`, `cuLaunchKernel`) resolved with
+`dlopen`, with no link-time CUDA dependency. It runs 13 test vectors
+with the same descriptor values as the Perl reference and compares
+the full output image and status word byte for byte. For the two
+out-of-bounds vectors the final status word can be 0 or 71 depending
+on thread order; the output slots are still compared exactly.
+
+No CUDA driver, `nvcc`, or `ptxas` is present in this environment, so
+the PTX has not been assembled or run on a GPU here. The loader
+compiles and exits 2 with the `dlopen` error when `libcuda` is absent.
+
 ## Conformance and Makefile
 
 `tests/scripts/run-conformance.sh` is the end-to-end check. It requires
@@ -274,14 +426,24 @@ not run.
 | ATS2 0.4.2, `patscc -tcats proof/ForgeHeap.sats` | exit 0 |
 | ATS2 0.4.2, `patscc -tcats proof/forge_gc_kernel.dats` | exit 0 |
 | Locally rebuilt `opcode-engine/engine.elf`, run | segfault, exit 139 |
+| `perl perl/forge_sexpr.pl` | exit 0, multiply 96, macro square(9) 81, overflow caught |
+| `perl perl/ebnf_dag.pl` | exit 0, 42 productions, 171 nodes, 61 shared, acyclic |
+| `perl perl/dag_seal.pl` | exit 0; tampered grammar and extra production exit 1 |
+| `perl perl/borrow_check.pl` | exit 0, 12 rejection cases |
+| `perl perl/array_check.pl` | exit 0, 17 rejection cases |
+| `perl perl/driver.pl` | exit 0, Perl result 96, ELF exit 96; invalid inputs rejected at the Racket stage |
+| ATS2 0.4.2, `patscc -tcats` on ForgeSexpr, ForgeBorrow, ForgeArray `.sats`/`.dats` | exit 0 each |
+| NASM harness `isa/forge.asm`, assemble, link, run | exit 0, 278 `P` bytes and newline; under seccomp, byte-identical output |
+| `perl perl/array_rtx_check.pl` | exit 0, 15 of 15 descriptor offsets match |
+| `perl perl/ptx_diff.pl` | exit 0, 6 value cases and 7 rejection cases match the reference |
+| `cc -std=c11 -Wall -Wextra -Werror -O2 cuda/ptx_load.c -ldl`, run | compile exit 0; run exit 2, `libcuda` absent |
 
 The Oberon and Factor toolchains are not installed locally, so the
 Oberon backend and the Factor vocabularies were not compiled or loaded
-in this environment. The engine result needs care: `validation.json`
+in this environment. `validation.json`
 describes the original stripped ELF passing 278 invariants with exit
 0, while the locally rebuilt `engine.elf` segfaults with exit 139.
-Those are different binaries, and the record does not transfer to the
-rebuild.
+Those are different binaries.
 
 ## Continuous integration
 

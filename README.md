@@ -628,7 +628,7 @@ exit 0. The single NOT-RUN is the Factor runtime leg, which is not
 run (see above). `make source-test` passes separately: the Racket
 FORGE expansion tests, 3 checks.
 
-![Full build run](docs/assets/run-build-full.png)
+![Full build run](docs/assets/run-build-full.jpg)
 
 *Screenshot: `./build-full.sh` — 51 PASS, 0 FAIL, 1 NOT-RUN (Factor runtime), exit 0.*
 
@@ -643,7 +643,7 @@ driver, agree on every keystream block:
 | C `cipher/test_hash_ctr.c` | **13 PASS, 0 FAIL**, exit 0 |
 | SUBLEQ `cipher/hash_ctr_subleq.rkt` | **13 checks, 0 failures**, 5.7 s |
 
-![Stream cipher tests](docs/assets/run-cipher.png)
+![Stream cipher tests](docs/assets/run-cipher.jpg)
 
 *Screenshot: `./test_hash_ctr` (C, rebuilt from clean) and `racket cipher/hash_ctr_subleq.rkt` — 13 PASS in C, 13 checks with 0 failures in SUBLEQ, identical keystream blocks.*
 
@@ -666,7 +666,7 @@ and C23 versions agree on the energy invariant.
 | `racket bench/killer-app.rkt --only racket` | **12 checks, 0 failures**, 18.7 s |
 | `racket bench/bench.rkt --only racket` | **failures=0**, 24.8 s |
 
-![SUBLEQ IBX-1 butterfly](docs/assets/run-subleq-ibx.png)
+![SUBLEQ IBX-1 butterfly](docs/assets/run-subleq-ibx.jpg)
 
 *Screenshot: `make ibx`, `make ibx-c23`, and `make ibx-subleq` in `subleq-implementations`.*
 
@@ -677,7 +677,7 @@ exit 0 does not certify that printed expectation. The butterfly
 result itself, `(-3 5 5 -1)` in 41 steps, is correct and matches the
 Racket and C23 results.
 
-![SUBLEQ tests and SHA-256 vectors](docs/assets/run-subleq-tests.png)
+![SUBLEQ tests and SHA-256 vectors](docs/assets/run-subleq-tests.jpg)
 
 *Screenshot: `make test-racket` (189 tests passed) and `racket bench/sha256-vectors.rkt --only racket` (9 checks, 0 failures).*
 

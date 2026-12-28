@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="905" height="942" viewBox="0 0 905 942" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="13">
+<rect width="905" height="942" fill="#1e1e1e"/>
+<rect width="905" height="36" fill="#2d2d2d"/>
+<circle cx="22" cy="18" r="6" fill="#ff5f56"/><circle cx="42" cy="18" r="6" fill="#ffbd2e"/><circle cx="62" cy="18" r="6" fill="#27c93f"/>
+<text x="80" y="23" fill="#e6e6e6" font-weight="bold">$ ./test_hash_ctr  —  $ racket cipher/hash_ctr_subleq.rkt</text>
+<text x="16" y="65" fill="#8cc8ff">$ gcc -std=c11 -Wall -Wextra -Werror -O2 -o test_hash_ctr sha256.c hash_ctr.c test_hash_ctr.c</text>
+<text x="16" y="84" fill="#d4d4d4">gcc exit=0</text>
+<text x="16" y="103" fill="#8cc8ff">$ ./test_hash_ctr</text>
+<text x="16" y="122" fill="#78dc78">PASS: SHA-256(&quot;&quot;) -&gt; e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</text>
+<text x="16" y="141" fill="#78dc78">PASS: SHA-256(&quot;abc&quot;) -&gt; ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad</text>
+<text x="16" y="160" fill="#78dc78">PASS: SHA-256(1,000,000 x &#x27;a&#x27;) -&gt; cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0</text>
+<text x="16" y="179" fill="#78dc78">PASS: keystream counter 0 -&gt; a9d6e500293a88bd38cbe213d07ab71f8cb2258552072a01bdf1c40be527f4d0</text>
+<text x="16" y="198" fill="#78dc78">PASS: keystream counter 1 -&gt; 6061c4386d7a1788ba52e2e8b2ee6fe6137644ec75a70bf7042cfd67a1e57bd3</text>
+<text x="16" y="217" fill="#78dc78">PASS: keystream counter 2 -&gt; 7365a07b4571dc929c3629031f2b3b815637f619ae346d4a72c408ddbd3980e3</text>
+<text x="16" y="236" fill="#78dc78">PASS: round-trip empty message (0 bytes)</text>
+<text x="16" y="255" fill="#78dc78">PASS: round-trip 1000-byte message (31 full blocks + 8) (1000 bytes)</text>
+<text x="16" y="274" fill="#78dc78">PASS: round-trip 33-byte message (1 full block + 1) (33 bytes)</text>
+<text x="16" y="293" fill="#78dc78">PASS: determinism: identical ciphertext on repeat encryption</text>
+<text x="16" y="312" fill="#78dc78">PASS: different key changes ciphertext</text>
+<text x="16" y="331" fill="#78dc78">PASS: different starting counter changes ciphertext</text>
+<text x="16" y="350" fill="#78dc78">PASS: tamper: flipping ciphertext bit 17 changes decrypted byte 17 only (plain[17] 0x3a -&gt; 0x3b)</text>
+<text x="16" y="369" fill="#78dc78">RESULT: all checks PASSED</text>
+<text x="16" y="388" fill="#d4d4d4">exit=0</text>
+<text x="16" y="407" fill="#d4d4d4"> </text>
+<text x="16" y="426" fill="#8cc8ff">$ racket cipher/hash_ctr_subleq.rkt</text>
+<text x="16" y="445" fill="#d4d4d4">SHA-256 SUBLEQ image: 433968 cells</text>
+<text x="16" y="464" fill="#d4d4d4">ok   keystream block counter=0 == sha256-bytes</text>
+<text x="16" y="483" fill="#d4d4d4">     counter 0 block: a9d6e500293a88bd38cbe213d07ab71f8cb2258552072a01bdf1c40be527f4d0 (steps: SUBLEQ SHA-256 of</text>
+<text x="16" y="502" fill="#d4d4d4">40 bytes)</text>
+<text x="16" y="521" fill="#d4d4d4">ok   keystream block counter=1 == sha256-bytes</text>
+<text x="16" y="540" fill="#d4d4d4">     counter 1 block: 6061c4386d7a1788ba52e2e8b2ee6fe6137644ec75a70bf7042cfd67a1e57bd3 (steps: SUBLEQ SHA-256 of</text>
+<text x="16" y="559" fill="#d4d4d4">40 bytes)</text>
+<text x="16" y="578" fill="#d4d4d4">ok   keystream block counter=2 == sha256-bytes</text>
+<text x="16" y="597" fill="#d4d4d4">     counter 2 block: 7365a07b4571dc929c3629031f2b3b815637f619ae346d4a72c408ddbd3980e3 (steps: SUBLEQ SHA-256 of</text>
+<text x="16" y="616" fill="#d4d4d4">40 bytes)</text>
+<text x="16" y="635" fill="#d4d4d4">ok   round-trip len=0</text>
+<text x="16" y="654" fill="#d4d4d4">ok   ciphertext differs len=0</text>
+<text x="16" y="673" fill="#d4d4d4">ok   round-trip len=33</text>
+<text x="16" y="692" fill="#d4d4d4">ok   ciphertext differs len=33</text>
+<text x="16" y="711" fill="#d4d4d4">ok   round-trip len=1000</text>
+<text x="16" y="730" fill="#d4d4d4">ok   ciphertext differs len=1000</text>
+<text x="16" y="749" fill="#d4d4d4">ok   determinism: same key/counter/plaintext -&gt; same ciphertext</text>
+<text x="16" y="768" fill="#d4d4d4">ok   different key -&gt; different ciphertext</text>
+<text x="16" y="787" fill="#d4d4d4">ok   different start counter -&gt; different ciphertext</text>
+<text x="16" y="806" fill="#d4d4d4">ok   tampered ciphertext -&gt; different plaintext</text>
+<text x="16" y="825" fill="#78dc78">hash-ctr-subleq: checks=13 failures=0</text>
+<text x="16" y="844" fill="#d4d4d4"> </text>
+<text x="16" y="863" fill="#d4d4d4">real    0m5.711s</text>
+<text x="16" y="882" fill="#d4d4d4">user    0m3.693s</text>
+<text x="16" y="901" fill="#d4d4d4">sys    0m0.496s</text>
+<text x="16" y="920" fill="#d4d4d4">exit=0</text>
+</svg>

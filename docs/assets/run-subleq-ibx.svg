@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="905" height="448" viewBox="0 0 905 448" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="13">
+<rect width="905" height="448" fill="#1e1e1e"/>
+<rect width="905" height="36" fill="#2d2d2d"/>
+<circle cx="22" cy="18" r="6" fill="#ff5f56"/><circle cx="42" cy="18" r="6" fill="#ffbd2e"/><circle cx="62" cy="18" r="6" fill="#27c93f"/>
+<text x="80" y="23" fill="#e6e6e6" font-weight="bold">$ make ibx &amp;&amp; make ibx-c23 &amp;&amp; make ibx-subleq</text>
+<text x="16" y="65" fill="#8cc8ff">$ make ibx</text>
+<text x="16" y="84" fill="#d4d4d4">=== IBX-1 butterfly (Racket reference) ===</text>
+<text x="16" y="103" fill="#d4d4d4">racket programs/ibx.rkt</text>
+<text x="16" y="122" fill="#d4d4d4">IBX-1 / Racket: PASS (small vector + N=1024 energy invariant)</text>
+<text x="16" y="141" fill="#d4d4d4">Energy before: 24654  after: 25245696  (scale 1024)</text>
+<text x="16" y="160" fill="#d4d4d4">exit=0</text>
+<text x="16" y="179" fill="#d4d4d4"> </text>
+<text x="16" y="198" fill="#8cc8ff">$ make ibx-c23</text>
+<text x="16" y="217" fill="#d4d4d4">=== IBX-1 butterfly (C23 native baseline) ===</text>
+<text x="16" y="236" fill="#d4d4d4">gcc -std=c2x -O2 -o /tmp/ibx-c23 c23/ibx.c &amp;&amp; /tmp/ibx-c23</text>
+<text x="16" y="255" fill="#d4d4d4">C23 small vector: PASS</text>
+<text x="16" y="274" fill="#d4d4d4">C23 N=1024 energy: before=24654 after=25245696 scale=1024 PASS</text>
+<text x="16" y="293" fill="#d4d4d4">exit=0</text>
+<text x="16" y="312" fill="#d4d4d4"> </text>
+<text x="16" y="331" fill="#8cc8ff">$ make ibx-subleq</text>
+<text x="16" y="350" fill="#d4d4d4">=== IBX-1 butterfly on directive SUBLEQ ===</text>
+<text x="16" y="369" fill="#d4d4d4">racket programs/ibx-subleq.rkt</text>
+<text x="16" y="388" fill="#d4d4d4">SUBLEQ butterfly (1 2 3 4) -&gt; (-3 5 5 -1) in 41 steps</text>
+<text x="16" y="407" fill="#d4d4d4">Expected native: (-1 5 5 -1)</text>
+<text x="16" y="426" fill="#d4d4d4">exit=0</text>
+</svg>

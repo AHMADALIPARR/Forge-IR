@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="905" height="923" viewBox="0 0 905 923" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="13">
+<rect width="905" height="923" fill="#1e1e1e"/>
+<rect width="905" height="36" fill="#2d2d2d"/>
+<circle cx="22" cy="18" r="6" fill="#ff5f56"/><circle cx="42" cy="18" r="6" fill="#ffbd2e"/><circle cx="62" cy="18" r="6" fill="#27c93f"/>
+<text x="80" y="23" fill="#e6e6e6" font-weight="bold">$ make test-racket  —  $ racket bench/sha256-vectors.rkt --only racket</text>
+<text x="16" y="65" fill="#8cc8ff">$ make test-racket</text>
+<text x="16" y="84" fill="#d4d4d4">raco test racket/subleq.rkt racket/subleq-original.rkt \</text>
+<text x="16" y="103" fill="#d4d4d4">  asm/macro-table.rkt programs/sha256.rkt programs/keystream.rkt \</text>
+<text x="16" y="122" fill="#d4d4d4">  racket/test-subleq.rkt</text>
+<text x="16" y="141" fill="#d4d4d4">raco test: (submod (file &quot;racket/subleq.rkt&quot;) test)</text>
+<text x="16" y="160" fill="#d4d4d4">raco test: (submod (file &quot;racket/subleq-original.rkt&quot;) test)</text>
+<text x="16" y="179" fill="#d4d4d4">raco test: (submod (file &quot;asm/macro-table.rkt&quot;) test)</text>
+<text x="16" y="198" fill="#d4d4d4">raco test: (submod (file &quot;programs/sha256.rkt&quot;) test)</text>
+<text x="16" y="217" fill="#d4d4d4">raco test: (submod (file &quot;programs/keystream.rkt&quot;) test)</text>
+<text x="16" y="236" fill="#d4d4d4">raco test: (file &quot;racket/test-subleq.rkt&quot;)</text>
+<text x="16" y="255" fill="#d4d4d4">=== Running Racket SUBLEQ Verification Obligations ===</text>
+<text x="16" y="274" fill="#d4d4d4">All Racket SUBLEQ verification obligations passed successfully!</text>
+<text x="16" y="293" fill="#78dc78">189 tests passed</text>
+<text x="16" y="312" fill="#d4d4d4">exit=0</text>
+<text x="16" y="331" fill="#d4d4d4"> </text>
+<text x="16" y="350" fill="#8cc8ff">$ racket bench/sha256-vectors.rkt --only racket</text>
+<text x="16" y="369" fill="#d4d4d4">SHA-256 image for the directive machine: 433968 cells (same image for every message)</text>
+<text x="16" y="388" fill="#d4d4d4"> </text>
+<text x="16" y="407" fill="#d4d4d4">| Vector | Machine / implementation | Digest printed | Matches NIST | STEPS |</text>
+<text x="16" y="426" fill="#d4d4d4">|---|---|---|---|---|</text>
+<text x="16" y="445" fill="#d4d4d4">| empty string | directive / racket (in-process reference) |</text>
+<text x="16" y="464" fill="#d4d4d4">`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | yes | 101967 |</text>
+<text x="16" y="483" fill="#d4d4d4">| empty string | directive / racket | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | yes |</text>
+<text x="16" y="502" fill="#d4d4d4">101967 |</text>
+<text x="16" y="521" fill="#d4d4d4">| empty string | original / racket/subleq-original.rkt (in-process) |</text>
+<text x="16" y="540" fill="#d4d4d4">`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | yes | 102977 |</text>
+<text x="16" y="559" fill="#d4d4d4">| &quot;abc&quot; | directive / racket (in-process reference) |</text>
+<text x="16" y="578" fill="#d4d4d4">`ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` | yes | 102856 |</text>
+<text x="16" y="597" fill="#d4d4d4">| &quot;abc&quot; | directive / racket | `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` | yes | 102856</text>
+<text x="16" y="616" fill="#d4d4d4">|</text>
+<text x="16" y="635" fill="#d4d4d4">| &quot;abc&quot; | original / racket/subleq-original.rkt (in-process) |</text>
+<text x="16" y="654" fill="#d4d4d4">`ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` | yes | 103842 |</text>
+<text x="16" y="673" fill="#d4d4d4">| 448-bit &quot;abcdbcdecdefdefg...nopq&quot; | directive / racket (in-process reference) |</text>
+<text x="16" y="692" fill="#d4d4d4">`248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1` | yes | 206160 |</text>
+<text x="16" y="711" fill="#d4d4d4">| 448-bit &quot;abcdbcdecdefdefg...nopq&quot; | directive / racket |</text>
+<text x="16" y="730" fill="#d4d4d4">`248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1` | yes | 206160 |</text>
+<text x="16" y="749" fill="#d4d4d4">| 448-bit &quot;abcdbcdecdefdefg...nopq&quot; | original / racket/subleq-original.rkt (in-process) |</text>
+<text x="16" y="768" fill="#d4d4d4">`248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1` | yes | 208678 |</text>
+<text x="16" y="787" fill="#d4d4d4"> </text>
+<text x="16" y="806" fill="#78dc78">sha256-vectors: implementations=directive:racket-in-process,racket,original checks=9 failures=0</text>
+<text x="16" y="825" fill="#d4d4d4"> </text>
+<text x="16" y="844" fill="#d4d4d4">real    0m8.662s</text>
+<text x="16" y="863" fill="#d4d4d4">user    0m7.115s</text>
+<text x="16" y="882" fill="#d4d4d4">sys    0m1.555s</text>
+<text x="16" y="901" fill="#d4d4d4">exit=0</text>
+</svg>

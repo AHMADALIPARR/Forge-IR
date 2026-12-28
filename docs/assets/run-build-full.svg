@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="905" height="1227" viewBox="0 0 905 1227" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="13">
+<rect width="905" height="1227" fill="#1e1e1e"/>
+<rect width="905" height="36" fill="#2d2d2d"/>
+<circle cx="22" cy="18" r="6" fill="#ff5f56"/><circle cx="42" cy="18" r="6" fill="#ffbd2e"/><circle cx="62" cy="18" r="6" fill="#27c93f"/>
+<text x="80" y="23" fill="#e6e6e6" font-weight="bold">$ ./build-full.sh</text>
+<text x="16" y="65" fill="#d4d4d4">Forge-IR full build -- 2026-12-28T08:28:28Z -- root /home/hatch/workspace/forge-ir-readme</text>
+<text x="16" y="84" fill="#d4d4d4">racket: Welcome to Racket v8.18 [cs].</text>
+<text x="16" y="103" fill="#d4d4d4">cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0</text>
+<text x="16" y="122" fill="#d4d4d4">nasm: NASM version 2.16.01</text>
+<text x="16" y="141" fill="#d4d4d4">perl: v5.38.2</text>
+<text x="16" y="160" fill="#78dc78">PASS  racket-expand</text>
+<text x="16" y="179" fill="#78dc78">PASS  racket-expand-cmp</text>
+<text x="16" y="198" fill="#78dc78">PASS  racket-source-test</text>
+<text x="16" y="217" fill="#78dc78">PASS  c-ir-adapter-compile</text>
+<text x="16" y="236" fill="#78dc78">PASS  c-ir-emit</text>
+<text x="16" y="255" fill="#78dc78">PASS  c-ir-emit-cmp</text>
+<text x="16" y="274" fill="#78dc78">PASS  c-ir-nasm</text>
+<text x="16" y="293" fill="#78dc78">PASS  c-ir-link</text>
+<text x="16" y="312" fill="#78dc78">PASS  c-ir-native-run (exit 96)</text>
+<text x="16" y="331" fill="#78dc78">PASS  c-ir-interpret</text>
+<text x="16" y="350" fill="#78dc78">PASS  c-ir-overflow-interpret (exit 70)</text>
+<text x="16" y="369" fill="#78dc78">PASS  c-ir-overflow-native (exit 70)</text>
+<text x="16" y="388" fill="#78dc78">PASS  perl-ebnf-dag</text>
+<text x="16" y="407" fill="#78dc78">PASS  perl-dag-seal</text>
+<text x="16" y="426" fill="#78dc78">PASS  perl-borrow-check</text>
+<text x="16" y="445" fill="#78dc78">PASS  perl-array-check</text>
+<text x="16" y="464" fill="#78dc78">PASS  perl-array-rtx-check</text>
+<text x="16" y="483" fill="#78dc78">PASS  perl-ptx-diff</text>
+<text x="16" y="502" fill="#78dc78">PASS  perl-sexpr-check</text>
+<text x="16" y="521" fill="#78dc78">PASS  perl-oberon-modula-parity</text>
+<text x="16" y="540" fill="#78dc78">PASS  c-seccomp-build</text>
+<text x="16" y="559" fill="#78dc78">PASS  c-ptx-load-build</text>
+<text x="16" y="578" fill="#d4d4d4">INFO  ptx_load run exit 2 (0 = driver absent, no GPU claim; see log)</text>
+<text x="16" y="597" fill="#78dc78">PASS  cpp-v2-parity</text>
+<text x="16" y="616" fill="#78dc78">PASS  perl-vtpu-ref</text>
+<text x="16" y="635" fill="#78dc78">PASS  cpp-v2-parity-run</text>
+<text x="16" y="654" fill="#78dc78">PASS  cpp-v2-vtpu</text>
+<text x="16" y="673" fill="#78dc78">PASS  cpp-v2-vtpu-run</text>
+<text x="16" y="692" fill="#78dc78">PASS  nasm-forge-harness</text>
+<text x="16" y="711" fill="#78dc78">PASS  ld-forge-harness</text>
+<text x="16" y="730" fill="#78dc78">PASS  forge-harness-run (278 P, 0 F, exit 0)</text>
+<text x="16" y="749" fill="#78dc78">PASS  opcode-engine-run (278 P, 0 F, exit 0)</text>
+<text x="16" y="768" fill="#78dc78">PASS  cipher-build</text>
+<text x="16" y="787" fill="#78dc78">PASS  cipher-tests</text>
+<text x="16" y="806" fill="#78dc78">PASS  cipher-subleq-ctr</text>
+<text x="16" y="825" fill="#78dc78">PASS  perl-driver</text>
+<text x="16" y="844" fill="#78dc78">PASS  perl-vtpu-lower</text>
+<text x="16" y="863" fill="#78dc78">PASS  perl-sexpr-build</text>
+<text x="16" y="882" fill="#78dc78">PASS  ats-typecheck-proof/ForgeHeap.sats</text>
+<text x="16" y="901" fill="#78dc78">PASS  ats-typecheck-proof/ForgeSexpr.sats</text>
+<text x="16" y="920" fill="#78dc78">PASS  ats-typecheck-proof/ForgeSexpr.dats</text>
+<text x="16" y="939" fill="#78dc78">PASS  ats-typecheck-proof/ForgeBorrow.sats</text>
+<text x="16" y="958" fill="#78dc78">PASS  ats-typecheck-proof/ForgeBorrow.dats</text>
+<text x="16" y="977" fill="#78dc78">PASS  ats-typecheck-proof/ForgeArray.sats</text>
+<text x="16" y="996" fill="#78dc78">PASS  ats-typecheck-proof/ForgeArray.dats</text>
+<text x="16" y="1015" fill="#78dc78">PASS  ats-typecheck-proof/forge_gc_kernel.dats</text>
+<text x="16" y="1034" fill="#78dc78">PASS  oberon-compile</text>
+<text x="16" y="1053" fill="#78dc78">PASS  oberon-link</text>
+<text x="16" y="1072" fill="#78dc78">PASS  oberon-emit</text>
+<text x="16" y="1091" fill="#78dc78">PASS  oberon-emit-cmp</text>
+<text x="16" y="1110" fill="#78dc78">PASS  oberon-nasm-link</text>
+<text x="16" y="1129" fill="#78dc78">PASS  oberon-native-run (exit 96)</text>
+<text x="16" y="1148" fill="#ffc864">NOT-RUN  factor-runtime -- Factor language runtime not installed (/usr/bin/factor is GNU coreutils factor)</text>
+<text x="16" y="1167" fill="#d4d4d4">---</text>
+<text x="16" y="1186" fill="#d4d4d4">required failures: 0 | not-run (missing toolchain): 1</text>
+<text x="16" y="1205" fill="#78dc78">RESULT: all required steps passed</text>
+</svg>

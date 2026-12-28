@@ -18,74 +18,110 @@ Ignorantia juris non excusat.
 
 # Forge-IR
 
-Forge-IR is a small compiler pipeline built around a canonical text
-intermediate representation. A closed source language, FORGE Core v1, is
-expanded by a Racket program into canonical IR v1. That IR is the contract
-between three consumers: an Oberon-07 backend that emits x86-64 NASM
-assembly, a Factor virtual machine and runtime, and an ATS2 heap proof
-boundary. A separate opcode engine, shipped as a prebuilt x86-64 binary
-with a validation record, exercises a fixed set of numeric invariants
-outside the IR pipeline.
+Canonical intermediate representation, native x86-64 lowering, register-based
+virtual machines, typed heap boundaries, and deterministic array descriptors.
 
-The v1 profile covers the IR bytes, the checking rules on both sides of it, and the native lowering. Components that were not compiled or run are listed as such in the measured-results section.
+```text
++------------------+---------------------------------------+
+| PROPERTY         | VALUE                                 |
++------------------+---------------------------------------+
+| Source language  | FORGE Core v1                         |
+| Canonical IR     | FORGE-IR 1                            |
+| Frontend         | Racket / Perl                         |
+| Native backend   | Oberon-07 / C / NASM                  |
+| Native target    | x86-64 Linux / ELF64 / System V AMD64 |
+| Virtual machines | Factor VM / Factor Runtime            |
+| Proof boundary   | ATS2                                  |
+| Array target     | CUDA / PTX sm_86                      |
+| Opcode oracle    | 278 numeric invariants                |
+| Source fixture   | 12 * 8 = 96                           |
++------------------+---------------------------------------+
+```
 
-## Layout
+## Architecture
 
-| Path | Contents |
-|---|---|
-| `spec/forge-core-v1.txt` | Source grammar and canonical IR v1 definition |
-| `spec/kernel.ir` | The IR record shapes, one per line, with named fields |
-| `docs/stages-3-5.md` | Stage notes: Racket, Oberon, conformance |
-| `compiler/expand.rkt` | Lexer, parser, checks, IR emission |
-| `tests/expand-tests.rkt` | Fixture equality and rejection tests for the expander |
-| `backend/oberon/*.Mod` | Oberon-07 IR model, parser, x86-64 emitter, driver, and `Texts`/`Main` |
-| `tools/ir_x64.c` | C IR adapter: parser/validator, NASM emitter, `--run` interpreter |
-| `cipher/` | Vetted SHA-256 hash-CTR stream cipher (C and SUBLEQ) |
-| `tests/v2/` | vTPU parity and tile tests |
-| `docs/full-compiler-report.md` | Full-compiler integration report and measured results |
-| `docs/oberon-obnc64-report.md` | Oberon backend port to 64-bit OBNC |
-| `docs/ats2-report.md` | ATS2 0.4.2 install and proof-file typechecks |
-| `build-full.sh` | Full build: every compilable part and every test, for real |
-| `runtime/forge/ir/reader.factor` | Factor reader for canonical IR instructions |
-| `runtime/forge/vm/vm.factor` | Factor virtual machine with heap and collector |
-| `runtime/forge/runtime/runtime.factor` | Second Factor runtime and typed heap |
-| `proof/ForgeHeap.sats` | ATS2 abstract heap state and transition witnesses |
-| `proof/forge_gc_kernel.dats` | ATS2 typed heap and GC proof kernel |
-| `opcode-engine/` | Prebuilt engine binary, hex listing, and `validation.json` |
-| `tests/fixtures/` | Source, IR, assembly, and heap-event test vectors |
-| `tests/scripts/run-conformance.sh` | End-to-end comparison script |
-| `Makefile` | `source-test`, `conformance`, and `clean` targets |
-| `grammar/grammar.ebnf` | EBNF, S-expression form, and embedded Racket modules, 1466 lines |
-| `grammar/grammar.v0.1.ebnf` | Lines 1-37 and 1247-1466 of `grammar.ebnf` |
-| `docs/sketches/` | Lines 39-1246 of `grammar.ebnf`, copied verbatim |
-| `frontend/grammar.rkt` | `forge-grammar`, `first-sets`, `first-of` |
-| `perl/driver.pl` | Racket pre-check, Perl evaluation, ATS gate, NASM, ELF run |
-| `perl/forge_sexpr.pl` | S-expression parser, canonical AST, macro expansion, evaluator, NASM emission |
-| `perl/ebnf_dag.pl` | EBNF productions as a hash-consed AST DAG with inverted leaf index |
-| `perl/dag_seal.pl` | DAG counts, Merkle root, proof-gated lowering, seccomp parity |
-| `perl/borrow_check.pl`, `perl/array_check.pl` | Borrow-state and array-descriptor checks |
-| `isa/FORGE-ISA.md` | Instruction mix and structure of `opcode-engine/engine.bin` |
-| `isa/forge.inc`, `isa/forge.asm` | NASM ABI macros and the 278-check harness |
-| `isa/borrow.inc`, `isa/array.inc` | Borrow-state and array-descriptor layouts and macros |
-| `isa/seccomp_run.c` | seccomp-bpf supervisor allowing `write`, `exit`, `exit_group` |
-| `proof/ForgeSexpr.*`, `proof/ForgeBorrow.*`, `proof/ForgeArray.*` | ATS2 relations and proof terms |
-| `isa/array_rtx.h`, `cuda/array_rtx.cu` | Array descriptor layout in C and a CUDA gather kernel source |
-| `cuda/forge_array.ptx`, `cuda/ptx_load.c` | PTX gather kernel and CUDA Driver API loader |
-| `perl/ptx_diff.pl`, `perl/array_rtx_check.pl` | PTX algorithm diff and descriptor offset check |
-| `build/` | Generated `multiply.asm`, `multiply.elf`, and build receipt |
+```mermaid
+flowchart TD
+    S[FORGE Core v1] --> R[Racket expander]
+    R --> IR[Canonical IR v1]
+    IR --> O[Oberon-07 backend]
+    IR --> C[C adapter]
+    O --> N[NASM assembly]
+    C --> N
+    N --> E[Native ELF64]
+    C --> I[C interpreter]
+    IR --> F[Factor IR reader]
+    F --> V[Factor VM]
+    F --> T[Factor Runtime]
+    P[ATS2 heap contract] -.-> V
+    P -.-> T
+    E --> X[Fixture result 96]
+    I --> X
+    V --> X
+    T --> X
+    Q[Sealed opcode oracle] --> Z[Independent 278-check attestation]
+```
 
-## FORGE Core v1 source profile
+The canonical IR is the shared execution contract. The ATS2 heap interface
+specifies proof obligations; it is not an executable IR consumer. The sealed
+opcode engine is an independent oracle, not an IR compilation target.
 
-The source grammar in `spec/forge-core-v1.txt` is case-sensitive, one
-declaration per line, and closed: a module contains exactly one
-`UNSIGNED 64` type declaration, one binary multiplication functor, and
-one program. The functor accepts two `UNSIGNED 64` arguments, returns
-`UNSIGNED 64`, and carries two blocks that must agree. The `EXECUTE`
-block states `<a> TIMES <b> INTO RESULT`; the `PROVE` block states
-`RESULT EQUALS <a> TIMES <b>`. The program binds two integer constants
-with `LET ... BE ...`, invokes the functor once with those two bindings
-in declaration order, and asserts the result with
-`ASSERT RESULT EQUALS <n>`.
+## Execution and benchmark receipts
+
+```text
++------------------------------+---------------------+---------+
+| EXECUTION PATH               | OBSERVED RESULT     | RECEIPT |
++------------------------------+---------------------+---------+
+| Racket fixture expansion     | Byte-identical IR   | PASS    |
+| Oberon-07 / C lowering       | Byte-identical NASM | PASS    |
+| Native multiply fixture      | Process exit 96     | PASS    |
+| C IR interpreter             | Result 96           | PASS    |
+| Perl S-expression evaluator  | Result 96           | PASS    |
+| Perl driver native ELF       | Process exit 96     | PASS    |
+| Factor 0.99 vocabularies     | Load exit 0         | PASS    |
+| Factor VM                    | Result 96 / 4 steps | PASS    |
+| Factor Runtime               | Result 96 / 4 steps | PASS    |
+| Factor arithmetic traps      | Exit 2 / both VMs   | PASS    |
+| Sealed opcode oracle         | 278/278 / exit 0    | PASS    |
+| NASM identity harness        | 278/278 / exit 0    | PASS    |
+| Pinned baseline check        | Exit 0              | PASS    |
+| ATS2 proof typechecks        | Exit 0              | PASS    |
+| EBNF DAG seal                | Exit 0              | PASS    |
+| EBNF seal tamper detection   | Exit 1              | PASS    |
+| Borrow checker               | 12 rejection cases  | PASS    |
+| Array checker                | 17 rejection cases  | PASS    |
+| Array descriptor parity      | 15/15 offsets       | PASS    |
+| PTX algorithm parity         | 6 value / 7 reject  | PASS    |
+| SHA-256 stream cipher        | C 13 / SUBLEQ 13    | PASS    |
+| Historical local ELF rebuild | Segfault / exit 139 | FAIL    |
+| CUDA loader build            | Compile exit 0      | PASS    |
+| CUDA device execution        | libcuda absent      | NOT RUN |
+| Unified conformance script   | Adapters required   | NOT RUN |
++------------------------------+---------------------+---------+
+```
+
+### Factor benchmark | 2026-12-28
+
+```text
++---------------+------------+-----------+--------+
+| RUNTIME       | ITERATIONS | NS / ITER | RESULT |
++---------------+------------+-----------+--------+
+| forge.vm      | 1000       | 8,642     | 96     |
+| forge.runtime | 100        | 22,181    | 96     |
++---------------+------------+-----------+--------+
+```
+
+Benchmark harness: `tools/factor-dry-run.sh`  
+Receipt: `build/factor-dry-run-receipt.txt`
+
+Results are from the repository reports supplied for 2026-12-07 and the
+2026-12-28 Factor update. The different Factor iteration counts are retained;
+no cross-machine performance comparison is implied. The historical failed ELF
+rebuild is distinct from the pinned oracle that passed its attestation.
+
+## Canonical execution contract
+
+### FORGE Core v1
 
 ```text
 MODULE Arithmetic
@@ -109,436 +145,387 @@ PROGRAM Main
 END
 ```
 
-That is `tests/fixtures/multiply.forge`, the single positive source fixture. Although the declared type is `UNSIGNED 64`, v1 literals are restricted to `0..2^63-1` so every source value fits the signed 64-bit IR. Full unsigned-64 arithmetic, multiple calls, branches, and heap opcodes require a separately versioned IR extension.
-
-## Canonical IR v1
-
-Canonical IR is a byte format, not merely a syntax. Encoding is UTF-8
-with LF line endings, exactly one ASCII space between fields, no blank
-lines, no comments, no trailing spaces, and a required final LF.
-Integers are decimal with no leading plus, no leading zero except `0`
-itself, and no negative zero. Values are signed 64-bit two's-complement;
-arithmetic is checked, and overflow is a compilation or runtime failure.
-Function IDs are unique and ascending, register IDs are zero-based, and
-v1 has exactly one zero-argument entry function with ID 0.
+### Canonical IR v1
 
 ```text
 FORGE-IR 1
-MODULE <module-id>
-FUNC <function-id> <argument-count> <register-count>
-CONST <dst> <signed-integer>
-MOVE <dst> <src>
-ADD <dst> <lhs> <rhs>
-SUB <dst> <lhs> <rhs>
-MUL <dst> <lhs> <rhs>
-RETURN <src>
+MODULE 1
+FUNC 0 0 3
+CONST 0 12
+CONST 1 8
+MUL 2 0 1
+RETURN 2
 ENDFUNC
 ENDMODULE
 ```
 
-The six instructions are `CONST`, `MOVE`, checked `ADD`/`SUB`/`MUL`, and `RETURN`. `spec/kernel.ir` records the same shapes with descriptive field names. `tests/fixtures/multiply.fir` is the canonical form of the source above: module 1, function 0, three registers, constants 12 and 8, `MUL 2 0 1`, `RETURN 2`.
+```text
++------------------------+--------------------------------------+
+| CONTRACT               | RULE                                 |
++------------------------+--------------------------------------+
+| Encoding               | UTF-8 / LF / final LF required       |
+| Field separator        | Exactly one ASCII space              |
+| Whitespace             | No blank lines or trailing spaces    |
+| Comments               | Not permitted                        |
+| Integer representation | Canonical signed decimal / int64     |
+| Source literal range   | 0 .. 9223372036854775807             |
+| Arithmetic             | Checked signed 64-bit                |
+| Function IDs           | Unique / ascending                   |
+| Registers              | Zero-based                           |
+| Entry function         | ID 0 / zero arguments                |
+| Source profile         | One type / functor / program / call  |
+| Source verification    | EXECUTE = PROVE; assertion = product |
++------------------------+--------------------------------------+
+```
 
-## Stage 3: Racket expander
+```text
++--------+-------------+------------------------+
+| OPCODE | OPERANDS    | SEMANTICS              |
++--------+-------------+------------------------+
+| CONST  | dst value   | Load signed integer    |
+| MOVE   | dst src     | Copy register          |
+| ADD    | dst lhs rhs | Checked addition       |
+| SUB    | dst lhs rhs | Checked subtraction    |
+| MUL    | dst lhs rhs | Checked multiplication |
+| RETURN | src         | Final function return  |
++--------+-------------+------------------------+
+```
 
-`compiler/expand.rkt` (173 lines, `#lang racket/base`) implements the
-whole front end by hand: a lexer producing tokens with line and column,
-a recursive declaration parser, semantic validation, checked constant
-evaluation, and canonical IR byte emission. It exports
-`forge-source->ir`, which maps a source string to IR bytes, and
-`compile-forge`, which reads and writes files. Run as a program it
-takes a source path and an optional output path, defaulting to
-`module.fir`.
+The closed source profile is defined in `spec/forge-core-v1.txt`.
+The record shapes are defined in `spec/kernel.ir`. Full unsigned-64
+arithmetic, branches, multiple calls, and heap opcodes are not IR v1 features.
 
-The lexer accepts identifiers, unsigned decimal integers, and the punctuation tokens `,` and `=`; any other character is an error with its position. The parser expects the declaration sequence in fixed order and rejects trailing tokens. Identifiers must match `[A-Za-z_][A-Za-z0-9_]*`; literals must be canonical and at most 9223372036854775807. Functor argument names must be distinct, and `LET` names must not collide with each other or with them.
+## Compiler and native lowering
 
-Validation checks what the grammar cannot: `EXECUTE` and `PROVE` must name the accepted arguments in order, the program must invoke the declared functor with the `LET` bindings in declaration order, the constant product must fit in signed 64 bits, and it must equal the assertion. Emission is fixed-shape: `MODULE 1`, `FUNC 0 0 3`, the two constants, `MUL 2 0 1`, `RETURN 2`.
+```text
++---------------------------+--------------------------------------+
+| COMPONENT                 | RESPONSIBILITY                       |
++---------------------------+--------------------------------------+
+| compiler/expand.rkt       | Lexer, parser, checks, canonical IR  |
+| backend/oberon/IR.Mod     | Bounded IR model and validation      |
+| backend/oberon/Parser.Mod | IR text parser                       |
+| backend/oberon/X64.Mod    | Native NASM emission                 |
+| backend/oberon/Driver.Mod | Parse, validate, emit                |
+| tools/ir_x64.c            | C validator, emitter, interpreter    |
+| perl/forge_sexpr.pl       | Canonical AST, evaluation, lowering  |
+| perl/driver.pl            | Grammar, ATS gate, native ELF parity |
++---------------------------+--------------------------------------+
+```
 
-`compiler/expand-tests.rkt` checks three things with rackunit: the
-fixture source expands to exactly the fixture IR bytes, changing the
-assertion from 96 to 95 raises an exception, and changing `TIMES` to
-`PLUS` raises an exception.
+```text
++--------------------------+--------------------+
+| NATIVE PROPERTY          | VALUE              |
++--------------------------+--------------------+
+| Functions                | 64 maximum         |
+| Instructions / function  | 4096 maximum       |
+| Registers / function     | 256 maximum        |
+| Virtual register storage | 8-byte stack slots |
+| Frame alignment          | 16 bytes           |
+| Result register          | RAX                |
+| Overflow status          | 70                 |
+| Fixture frame            | 32 bytes           |
++--------------------------+--------------------+
+```
 
-## Stage 4: Oberon-07 native backend
+The native emitter uses checked `add`, `sub`, and `imul` operations. The
+Racket expander validates argument identity and declaration order, checks
+constant overflow, and rejects mismatched proof expressions and assertions.
+The 64-bit OBNC port and C adapter are reported to emit identical NASM.
 
-`backend/oberon/` holds four Oberon-07 modules targeting x86-64 Linux,
-ELF64, NASM syntax, and the System V AMD64 ABI.
+## Factor virtual machines
 
-`IR.Mod` is the bounded in-memory model: at most 64 functions, 4096 instructions per function, 256 registers per function, opcodes numbered 1 to 6. `AddFunction` rejects negative or non-ascending function IDs and invalid register declarations. `ValidateFunction` checks every register operand, requires `RETURN` to be final, and rejects unknown opcodes. `Validate` requires exactly one zero-argument function with ID 0. Errors go through a module-level `error` flag and 128-character `message`.
+```text
++---------------------+-------------------+--------------------+
+| PROPERTY            | forge.vm          | forge.runtime      |
++---------------------+-------------------+--------------------+
+| Opcode count        | 31                | 30                 |
+| Opcode range        | 0..30             | 0..29              |
+| Register limit      | 256               | 256                |
+| Stack limit         | 65536             | 65536              |
+| Frame limit         | 4096              | Not specified      |
+| Function limit      | Not specified     | 4096               |
+| Heap object limit   | Not specified     | 65536              |
+| Instruction limit   | 10000000          | Not specified      |
+| ALU                 | Register-register | Register-register  |
+| Typed heap          | Yes               | Yes                |
+| Explicit OP-COLLECT | Yes               | No                 |
+| Fault behavior      | Direct throw      | Record and rethrow |
++---------------------+-------------------+--------------------+
+```
 
-`Parser.Mod` reads canonical IR through the Oberon `Texts` reader:
-`FORGE-IR`, version `1`, `MODULE`, then `FUNC` blocks of instructions
-until `ENDFUNC`, then `ENDMODULE`, with trailing data rejected. Numbers
-are read as `LONGINT` and narrowed to `INTEGER` with a range check.
-`X64.Mod` emits NASM. Each virtual register is a 64-bit stack slot at
-`[rbp-(r+1)*8]`; the frame size is the register count times eight,
-rounded up to a multiple of 16. `RAX` is the working and return
-register. `ADD`, `SUB`, and `MUL` emit `add`, `sub`, and `imul`
-followed by `jo` to a per-function overflow label, which returns
-status 70. A `main` wrapper pushes `rbp`, calls `forge_fn_0`, and
-returns its value, so the process exit status is the IR result for
-values that fit. `Driver.Mod` ties it together: `Driver.Compile`
-loads an IR text by name, parses and validates it, and, if no error
-was recorded, emits and stores the assembly.
+```mermaid
+flowchart LR
+    A[Canonical IR] --> B[forge.ir.reader]
+    B --> C[Register instructions]
+    C --> D[forge.vm]
+    C --> E[forge.runtime]
+    D --> F[Typed heap]
+    E --> G[Typed heap and quotations]
+    F --> H[Precise mark and sweep]
+    D --> I[Result or trap]
+    E --> I
+```
 
-`tests/fixtures/multiply.expected.asm` shows the expected fixture output: 32-byte frame, constants at `[rbp-8]` and `[rbp-16]`, `imul` with overflow jump, result at `[rbp-24]`, overflow returning 70. Assemble with `nasm -f elf64`, link with `cc -no-pie`.
-
-The backend's external dependency is the `Texts` module: `Parser.Mod`,
-`X64.Mod`, and `Driver.Mod` import it, and `backend/oberon/README.md`
-states that the exact `Texts` API must be verified against the
-selected Oberon runtime, since implementations differ in module
-loaders and `Texts`. `IR.Mod` imports nothing.
-
-## Factor runtime
-
-`runtime/forge/` contains three Factor vocabularies. The vocabulary
-root is `runtime/`, giving `forge.ir.reader`, `forge.vm`, and
-`forge.runtime`.
-
-`forge.ir.reader` (106 lines) parses canonical IR instruction lines, checking canonical integers by round-tripping through `number>string`, single-space field joins, operand counts, and register ranges, for exactly the six IR v1 opcodes.
-
-`forge.vm` (781 lines) is a register-and-stack virtual machine with a
-wider opcode set than IR v1: 31 opcodes numbered 0 to 30, from
-`OP-CONST`, arithmetic including `OP-DIV` and `OP-MOD`, stack operations
-`OP-PUSH` through `OP-OVER`, `OP-COMPARE`, three jumps, heap operations
-`OP-ALLOC`, `OP-FREE`, `OP-LOAD`, `OP-STORE`, `OP-CALL`, `OP-RETURN`,
-`OP-HALT`, bitwise operations, and `OP-COLLECT`. Limits are 65536 stack
-entries, 256 registers, 4096 frames, and 10000000 instructions. It
-defines instruction, function, frame, type, object, heap, and VM
-tuples; a typed heap with allocation, field load and store, and roots;
-data-stack and register accessors; per-opcode execution words; and
-`vm-step`, `vm-run`, and `vm-start`. ALU operations are register–register
-(`a`/`b` → `dst`); the data stack is only for the explicit stack
-operations and, in `forge.runtime`, for `CALL` arguments / `RETURN`
-values. Collection is
-precise mark and sweep: `collect-heap` walks from the root set through
-pointer fields of allocated objects, marks reachable object IDs in a
-hashtable, frees every unmarked object, and increments the collection
-count. Signed-64 arithmetic is checked: `CONST`, `ADD`, `SUB`, `MUL`,
-and `DIV` (`MIN_I64 / -1`) trap with `"integer overflow"` out of range;
-`SHL` is the documented exception and is unchecked (see
-`isa/FORGE-ISA.md` §4.8).
-
-`forge.runtime` (779 lines) is a second, overlapping runtime: 30
-opcodes numbered 0 to 29 (the same list without `OP-COLLECT`), limits
-of 256 registers, 65536 stack entries, 65536 heap objects, and 4096
-functions, a typed heap with type descriptors carrying size, alignment,
-fields, and pointer maps, root registration, quotations with
-`quotation-execute` and combinators, and `forge-runtime-version`
-returning `FORGE FACTOR RUNTIME 0.1.0` as the `MAIN:` entry. Like
-`forge.vm` it is register–register for ALU operations, and
-`CALL`/`RETURN`/`ALLOC`/`FREE`/`LOAD`/`STORE` are all dispatched.
-Its fault recording differs from `forge.vm`: a trap is recorded via
-`vm-fail` (`error>>` set to the trap message, `halted>>` set) and then
-rethrown, so the caller still sees the throw and the VM state still
-records it; `forge.vm` has no error slot and throws directly.
-
-Factor 0.99 loads all three vocabularies from the `runtime/`
-vocabulary root, exit 0, and `forge.runtime` prints
-`FORGE FACTOR RUNTIME 0.1.0`. The opcode table for both VMs is
-`isa/FORGE-ISA.md` §4.7 (opcodes 0–30, Factor VM numbering, not the
-x86 encoding of `engine.bin`); §4.8 documents checked overflow and
-§4.9 states that borrow/array rules (`isa/borrow.inc`,
-`isa/array.inc`) are out of scope for the Factor VMs.
-
-`tools/factor-dry-run.sh` is the Factor dry-run harness: it parses the
-multiply fixture lines with `forge.ir.reader`, runs them through
-`forge.vm` and then `forge.runtime`, and writes receipts to
-`build/factor-dry-run-receipt.txt`. Both VMs return 96 in 4 steps.
-Traps are caught in-Factor and recorded as receipts with exit 2:
-division by zero and `"integer overflow"` both trap in both VMs.
-Benchmarks from the same harness (fresh run, 2026-12-28):
-`forge.vm` 8,642 ns/iter over 1000 iterations,
-`forge.runtime` 22,181 ns/iter over 100 iterations.
-
-`opcode-engine/engine.elf` is kept as a sealed oracle, not a Factor
-target: it exits 0 with 278 `P` characters, and its hashes are pinned
-in `opcode-engine/pinned-baseline.txt` and checked by
-`tools/check-pinned-baseline.sh` (exit 0). Fault codes are kept
-distinct: the engine attestation exit is `min(failures, 255)`,
-borrow/ABI violation is `StatusBorrow = 71`, the seccomp pre-exec
-gate denial is 203, and Factor VM traps surface with exit 2.
-
-Neither vocabulary includes a command-line entry that reads a `.fir`
-file and prints its result; that adapter is part of the conformance
-setup described below and does not exist yet. PR #4 (Factor load
-fixes) and PR #5 (Lean/Forth, dry-run, runtime dispatch/ALU,
-`vm-fail`, seccomp gate, pinned baseline) are merged; PR #6 (opcode
-table and checked overflow) is open.
+The Factor ISA is wider than canonical IR v1. Both runtimes support checked
+signed-64 arithmetic, including the `MIN_I64 / -1` division overflow case.
+`SHL` is unchecked. The VM collector walks roots and pointer fields, then
+releases unmarked objects. Borrow and array ISA rules are outside these VMs.
 
 ## ATS2 proof boundary
 
-`proof/ForgeHeap.sats` is an abstract interface. It declares an
-abstract linear heap type `heap_vt`, abstract predicates for
-well-formedness, liveness, freshness, descriptors, pointer fields,
-roots, reachability, open collection epochs, and marks, and a
-`dataprop step` whose constructors witness legal transitions:
-allocation, reference store, root add, root remove, release of an
-unreachable object, and collection. Six `heap_verify_*` functions
-consume a step witness and a heap and return the successor heap. The
-`.sats` file proves nothing by itself; it is the contract a verifier
-implementation must satisfy.
+```mermaid
+flowchart TD
+    H[Linear heap ownership] --> A[Allocate]
+    A --> L[Live object token]
+    L --> F[Checked field access]
+    L --> R[Register root]
+    L --> X[Consume ownership]
+    X --> Y[Free]
+    R --> G[Collector boundary]
+    G -.-> O[External heap-wide obligations]
+```
 
-`proof/forge_gc_kernel.dats` (258 lines) is a concrete typed kernel
-beside that interface. Field layouts carry the refinement
-`off + sz <= n` in their type, so constructing a layout proves the
-field fits its object. A `live_obj` is a linear ownership token
-holding the at-view permission for the object's bytes; `gc_alloc`
-builds one from a type descriptor, `gc_free` consumes it, and root
-registration transfers the token into the root set. Four proof
-functions record what the type system discharges: allocation size
-equals descriptor size, no double-free, no use-after-free, and field
-in-bounds. Four obligations are axiomatized with `praxi` and remain
-external runtime duties: heap-wide descriptor validity, mark
-completeness, sweep soundness, and write-barrier correctness. Mark,
-sweep, and write-barrier operations are declared as external functions
-with stated invariants, not implemented in ATS. The collector is
-not formally verified: the axiomatized obligations are exactly the
-parts a complete proof would have to discharge.
+```text
++---------------------------+------------------------------+
+| PROOF PROPERTY            | BOUNDARY                     |
++---------------------------+------------------------------+
+| Allocation size           | Descriptor size equality     |
+| Double free               | Linear ownership consumption |
+| Use after free            | Linear token discipline      |
+| Field access              | Offset + size <= object size |
+| Borrow pair legality      | ATS2 transition relation     |
+| Memo generation identity  | ATS2 proof relation          |
+| Memo purity               | ATS2 proof relation          |
+| Consume from owned        | ATS2 proof relation          |
+| Heap descriptor validity  | External obligation / praxi  |
+| Mark completeness         | External obligation / praxi  |
+| Sweep soundness           | External obligation / praxi  |
+| Write barrier correctness | External obligation / praxi  |
++---------------------------+------------------------------+
+```
 
-The heap fixtures are event traces for this boundary.
-`tests/fixtures/heap-valid.events` describes a descriptor, two
-allocations, a reference store, a root, a collection that marks both
-objects, then root removal, reference clearing, and a second collection
-that sweeps both. `tests/fixtures/heap-invalid-sweep.events` marks a
-rooted object and then sweeps it in the same epoch, the trace a correct
-verifier must reject.
+`proof/ForgeHeap.sats` defines the abstract transition contract;
+`proof/forge_gc_kernel.dats` implements the typed ownership kernel. The
+collector is not fully formally verified: four heap-wide obligations are
+axiomatized. Mark, sweep, and write-barrier operations remain external.
 
-## Opcode engine
+## Grammar DAG and deterministic seal
 
-`opcode-engine/` ships a prebuilt x86-64 program and its validation
-record. `engine.bin` is 117487 bytes; `engine.hex` lists one
-instruction per line, 25377 lines; `engine.elf` and `engine.o` are the
-linked and object forms. `validation.json` describes the original
-stripped static ELF64 executable: entry at `0x401000`, the first byte
-of `engine.bin`, `.text` identical to `engine.bin`, a read-write
-`.bss` load segment, and only `write(1)` and `exit(60)` syscalls. Two
-decoders, GNU objdump 2.44 and Capstone 5.0.9, each decode 25377
-instructions covering all 117487 bytes with identical boundaries and
-zero bad decodes; static reachability from the entry covers all 25377
-instructions with no unresolved branch targets and no privileged or
-trap instructions. Execution prints one character per invariant, `P`
-for pass and `F` for fail, and exits with the number of failures. The
-record lists 278 invariants, each with an expected 64-bit value, and
-278 passed with exit code 0. The invariants cover checksums, hashes, number theory, sorting, matrix multiplication, and SSE2 lane operations. There is no engine source in this repository; the binary
-and the record are the artifacts.
+```mermaid
+flowchart LR
+    E[EBNF productions] --> A[Canonical AST]
+    A --> D[Hash-consed DAG]
+    D --> I[Inverted leaf index]
+    D --> H[SHA-256 node digests]
+    H --> M[Merkle root]
+    M --> G{Seal matches}
+    G -->|Yes| P[ATS and semantic gates]
+    G -->|No| R[Reject]
+    P --> N[NASM output]
+```
 
-## Grammar, S-expressions, and driver
+```text
++---------------------------+-----------------------+
+| GRAMMAR PROPERTY          | VALUE                 |
++---------------------------+-----------------------+
+| Productions / version     | 21                    |
+| Total productions         | 42                    |
+| AST DAG nodes             | 171                   |
+| AST DAG edges             | 191                   |
+| Shared nodes              | 61                    |
+| AST DAG cycles            | 0                     |
+| Recursive reference SCCs  | 1 per grammar version |
+| Undefined refs / v0.1     | 2                     |
+| Undefined refs / original | 5                     |
+| Seal digest               | SHA-256 / Merkle root |
++---------------------------+-----------------------+
+```
 
-`grammar/grammar.ebnf` contains an EBNF grammar (lines 5-24), an
-S-expression form of the multiply module (lines 26-37), embedded
-Racket modules, and a final grammar module (lines 1429-1466).
-`grammar/grammar.v0.1.ebnf` holds lines 1-37 and 1247-1466;
-`docs/sketches/grammar-sketches.txt` holds lines 39-1246. The original
-file is unchanged.
+`perl/ebnf_dag.pl` constructs the shared graph. `perl/dag_seal.pl` checks
+counts, acyclicity, and the sealed root before proof-gated lowering. The
+Racket frontend exposes the production data and FIRST sets; the Perl driver
+checks the evaluated result against the native ELF exit status.
 
-`frontend/grammar.rkt` provides `forge-grammar` (21 productions),
-`first-sets` (3 entries), and `first-of`. Computed FIRST sets match
-the declared sets, with `LPAREN` in the declared sets corresponding
-to the `"("` terminal. Alternatives are disjoint under LL(1)
-lookahead. Production heads `functor-section::=` and
-`program-section::=` are single symbols in the data as written, as
-are the postfix forms `functor-section*`, `accept*`, `return?`,
-`statement*`, `contract-expr*`, and `type-def+`. `comparison-op` and
-`contract-expr` have no productions.
+## Borrow state and array ABI
 
-`perl/forge_sexpr.pl` parses the S-expression form, prints a canonical
-AST, expands `defmacro` forms by substitution, and evaluates with
-exact integer arithmetic and signed-64 overflow checks. Inputs outside
-the v0.1 forms are rejected. It also emits NASM using the macros in
-`isa/forge.inc`. `tests/fixtures/multiply.sexpr` is the multiply
-module in S-expression form; it evaluates to 96, and its canonical
-form is byte-identical to the Racket `read`/`~s` printing of the same
-file.
+```mermaid
+stateDiagram-v2
+    [*] --> OWNED
+    OWNED --> BORROWED_SHARED: acquire shared
+    BORROWED_SHARED --> BORROWED_SHARED: additional shared borrow
+    BORROWED_SHARED --> OWNED: release final shared borrow
+    OWNED --> BORROWED_MUT: acquire mutable
+    BORROWED_MUT --> OWNED: release mutable
+    OWNED --> CONSUMED: consume valid generation
+    CONSUMED --> [*]
+```
 
-`perl/driver.pl` runs the stages in order: Racket grammar pre-check,
-Perl evaluation, `patscc -tcats` on `proof/ForgeSexpr.sats` and
-`proof/ForgeSexpr.dats`, NASM assembly and `ld` link, then execution
-of the resulting ELF with its exit status compared to the Perl result.
-Inputs that fail the Racket pre-check are rejected before the Perl
-stage runs and produce no ELF. The default input is
-`tests/fixtures/multiply.sexpr` and the default output is
-`build/multiply.elf`, a static ELF64 binary that exits 96. Rebuilds
-produce the same SHA-256, recorded in `build/multiply.receipt.txt`.
+```text
++-----------------------+-------------------------------------+
+| ABI PROPERTY          | VALUE                               |
++-----------------------+-------------------------------------+
+| Borrow slot size      | 24 bytes                            |
+| Array descriptor size | 96 bytes                            |
+| Maximum array rank    | 8                                   |
+| View transformations  | Transpose / reverse without copying |
+| Fold traversal        | Logical row-major order             |
+| Memoization           | Pure nodes / generation-aware keys  |
+| Write invalidation    | Generation increment                |
+| Descriptor parity     | 15/15 C / NASM offsets              |
+| Borrow violation      | Status 71                           |
++-----------------------+-------------------------------------+
+```
 
-## EBNF DAG and seal
+The checkers reject mutable aliasing, stale generation tokens, use after
+consume, scope leaks, invalid privilege transitions, and array descriptors
+outside their valid bounds. The ATS2 borrow and array relations define legal
+transitions and selected impossibility lemmas.
 
-`perl/ebnf_dag.pl` parses both production sets in `grammar.ebnf`
-(21 productions each, 42 total), hash-conses the right-hand-side ASTs
-into a shared DAG of 171 nodes with 191 edges and 61 shared nodes,
-inverts the edges, and indexes each leaf terminal to the productions
-that can reach it. The AST DAG is acyclic. Recursion appears in the
-production reference graph as one strongly connected component per
-version, the expression cluster. The first production set has three
-roots and five undefined references; the v0.1 set has one root,
-`program`, and two undefined references.
+## CUDA / PTX array lowering
 
-`perl/dag_seal.pl` computes a SHA-256 digest per node bottom-up from
-the leaves and a Merkle root over the 42 production roots. It exits 1
-if the production, node, or shared-node count differs from 42, 171,
-or 61, if a cycle is present, or if the root differs from the sealed
-value. Lowering through this script checks unsigned-64 literal
-bounds, runs the ATS gate, evaluates the prove and assert forms in
-Perl, and writes the NASM output only after those checks pass.
-`isa/seccomp_run.c` runs a static binary under a seccomp-bpf filter
-that allows `write`, `exit`, and `exit_group`; other syscalls are
-reported to the supervisor and denied, apart from the initial
-`execve` used to launch the target.
+```mermaid
+flowchart TD
+    D[96-byte array descriptor] --> C[C ABI layout checks]
+    D --> P[PTX gather kernel]
+    D --> R[Perl reference]
+    P --> A[Algorithm parity checks]
+    R --> A
+    P --> L[CUDA Driver API loader]
+    L --> G[GPU execution when available]
+```
 
-## Borrow state and array descriptors
+```text
++-------------------+------------------------------+
+| ARRAY COMPONENT   | VALUE                        |
++-------------------+------------------------------+
+| C descriptor      | isa/array_rtx.h              |
+| CUDA source       | cuda/array_rtx.cu            |
+| PTX target        | sm_86                        |
+| PTX kernel        | cuda/forge_array.ptx         |
+| Driver loader     | cuda/ptx_load.c              |
+| Reference checker | perl/ptx_diff.pl             |
+| Value cases       | 6                            |
+| Rejection cases   | 7                            |
+| Device execution  | Not run in supplied receipts |
++-------------------+------------------------------+
+```
 
-`isa/borrow.inc` defines the borrow-state layout: states `OWNED`,
-`BORROWED_SHARED`, `BORROWED_MUT`, and `CONSUMED`; capability levels
-`USER`, `PROVED`, and `RING0`; and a 24-byte slot record holding a
-value, state, shared count, and generation. Macros acquire and
-release shared and mutable borrows, check read and write permission,
-consume a slot against its generation token, and cross to Ring 0 only
-from `OWNED` with a cleared prove status. `perl/borrow_check.pl`
-applies the same rules to traces and rejects double mutable borrows,
-shared/mutable aliasing, use after consume, stale tokens, leaks at
-scope exit, and Ring-0 entry without prove status.
-`proof/ForgeBorrow.sats` and `proof/ForgeBorrow.dats` define the
-transition relation in ATS2 with constructors for the legal
-transitions and impossibility lemmas for the rejected ones.
+The loader resolves CUDA Driver API functions dynamically. Its 13 vectors
+compare output images and status words against expected results; two
+out-of-bounds cases permit a final status of either 0 or 71 due to thread
+ordering. The PTX reference checks are not GPU execution evidence.
 
-`isa/array.inc` defines a 96-byte array descriptor: region, base
-slot, offset, shape and stride pointers, length, capacity, span,
-borrow state, mode, rank, shared count, generation, and memo tag.
-Mode bits record transpose, reverse, pure, and memoizable views.
-Transpose and reverse change the descriptor without copying elements.
-`perl/array_check.pl` checks shape products against unsigned-64
-bounds, length against capacity, touched ranges against the region,
-rank against a maximum of 8, and overlapping mutable borrows on the
-same region. Folds run in logical row-major order under a shared
-borrow. Memoization applies to pure nodes keyed by region, offset,
-shape, strides, mode, generation, and operation; a write bumps the
-generation, so a later lookup recomputes. `proof/ForgeArray.sats`
-and `proof/ForgeArray.dats` cover borrow-pair legality, memo
-generation identity, the purity condition, and consume-from-owned.
+## Sealed opcode engine
 
-## FORGE ISA and NASM harness
+```text
++---------------------------+--------+
+| BINARY PROPERTY           | VALUE  |
++---------------------------+--------+
+| engine.bin bytes          | 117487 |
+| Decoded instructions      | 25377  |
+| Distinct mnemonics        | 65     |
+| Calls                     | 282    |
+| Jumps                     | 240    |
+| Returns                   | 4      |
+| Syscalls                  | 2      |
+| Numeric invariants        | 278    |
+| Oracle passing checks     | 278    |
+| Bad decodes               | 0      |
+| Unresolved branch targets | 0      |
++---------------------------+--------+
+```
 
-`isa/FORGE-ISA.md` records the structure of
-`opcode-engine/engine.bin` from its bytes: 117487 bytes, 25377
-instructions, 65 mnemonics, 282 calls, 240 jumps, 4 returns, and 2
-syscalls. The main body calls a check routine 278 times with indices
-0 to 277 in order; the check writes `P` or `F` into a result array.
-The only syscalls are one `write` of 279 bytes and one `exit` with
-the failure count capped at 255. Memory references go to a 4 KiB
-buffer, a 64-slot array, and the result array.
+Independent decoding: GNU objdump 2.44 and Capstone 5.0.9. The oracle covers
+checksums, hashes, number theory, sorting, matrix multiplication, and SSE2
+lane operations. The original engine is distributed as a binary, not source.
+The NASM harness separately checks 278 identity values and does not reproduce
+the original engine computations.
 
-`isa/forge.inc` defines the corresponding NASM constants and macros:
-image size, instruction and check counts, syscall numbers, result
-bytes, memory offsets, the LCG constants, and register and slot
-mapping. `isa/forge.asm` is a harness using those macros: it zeroes
-registers, fills the buffer, runs 278 checks, writes 279 bytes, and
-exits with the failure count capped at 255. It checks identity values;
-it does not reproduce the computation in `engine.bin`.
+Baseline: `opcode-engine/pinned-baseline.txt`  
+Validation: `opcode-engine/validation.json`
 
-## CUDA and PTX
+## Status codes
 
-`isa/array_rtx.h` mirrors the 96-byte array descriptor in C with
-compile-time offset and size assertions; `perl/array_rtx_check.pl`
-compares its offsets against `isa/array.inc`. `cuda/array_rtx.cu` is
-a gather kernel source that re-checks borrow state, generation, rank,
-length, span, and index bounds, writing status 71 on a violation.
+```text
++--------------------+--------------------------------------+
+| STATUS             | MEANING                              |
++--------------------+--------------------------------------+
+| 0                  | Successful check / clean attestation |
+| 2                  | Factor trap or missing CUDA driver   |
+| 70                 | Native arithmetic overflow           |
+| 71                 | Borrow / array ABI violation         |
+| 96                 | Native multiply fixture result       |
+| 203                | Seccomp pre-exec gate denial         |
+| min(failures, 255) | Opcode engine attestation status     |
++--------------------+--------------------------------------+
+```
 
-`cuda/forge_array.ptx` is the same gather kernel in PTX
-(`.target sm_86`). `perl/ptx_diff.pl` checks the PTX text for the
-descriptor offsets and status handling, and compares the PTX
-coordinate algorithm against a separate Perl reference on row-major,
-transpose, reverse, offset-slice, and strided cases, plus seven
-rejection cases. `cuda/ptx_load.c` loads raw PTX through the CUDA
-Driver API (`cuModuleLoadData`, `cuLaunchKernel`) resolved with
-`dlopen`, with no link-time CUDA dependency. It runs 13 test vectors
-with the same descriptor values as the Perl reference and compares
-the full output image and status word byte for byte. For the two
-out-of-bounds vectors the final status word can be 0 or 71 depending
-on thread order; the output slots are still compared exactly.
+## Repository map
 
-No CUDA driver, `nvcc`, or `ptxas` is present in this environment, so
-the PTX has not been assembled or run on a GPU here. The loader
-compiles and exits 2 with the `dlopen` error when `libcuda` is absent.
+```text
++------------------------+---------------------------------------+
+| PATH                   | CONTENTS                              |
++------------------------+---------------------------------------+
+| spec/                  | Source and IR contracts               |
+| compiler/              | Racket expander and checks            |
+| backend/oberon/        | Native Oberon-07 backend              |
+| frontend/              | Grammar and FIRST sets                |
+| grammar/               | EBNF and S-expression specifications  |
+| perl/                  | AST, DAG, driver, borrow, array tools |
+| runtime/forge/ir/      | Factor IR reader                      |
+| runtime/forge/vm/      | Register VM and collector             |
+| runtime/forge/runtime/ | Typed runtime and quotations          |
+| proof/                 | ATS2 relations and typed kernels      |
+| isa/                   | x86-64 ISA, ABI and seccomp harness   |
+| cuda/                  | CUDA / PTX gather and driver loader   |
+| cipher/                | SHA-256 hash-CTR / C and SUBLEQ       |
+| opcode-engine/         | Sealed oracle and validation record   |
+| tools/                 | C adapter, dry-run, baseline checker  |
+| tests/fixtures/        | Source, IR, ASM and heap vectors      |
+| tests/v2/              | vTPU parity and tile tests            |
+| tests/scripts/         | Conformance harness                   |
+| docs/                  | Technical specifications and reports  |
+| build/                 | Generated ELF, NASM and receipts      |
++------------------------+---------------------------------------+
+```
 
-## Full compiler and stream cipher
+## Build and verification
 
-`build-full.sh` (also `make full`) runs the integrated pipeline end to
-end, for real: FORGE source → Racket expander → canonical IR v1 → C
-adapter (`tools/ir_x64.c`, a faithful re-implementation of the Oberon
-backend's documented semantics) → NASM + C → native binary, plus a C
-`--run` interpreter cross-check. The Oberon backend itself now also
-compiles under a 64-bit OBNC build (see `backend/oberon/README.md`)
-and emits byte-identical NASM. ATS2 `patscc` typechecks the proof
-files and gates `perl/driver.pl`, `perl/vtpu_lower.pl`, and
-`perl/forge_sexpr.pl --build`. `cipher/` is a vetted SHA-256 hash-CTR
-stream cipher (keystream block `SHA-256(key || counter)`, XOR) in C
-and SUBLEQ, with 13 checks each and identical keystream blocks in
-both. The Factor runtime leg is run by the dry-run harness
-(`sh tools/factor-dry-run.sh`, see Factor runtime above), not by
-`make conformance`, which still needs its adapter.
-Full measured results are in `docs/full-compiler-report.md`.
+```sh
+make source-test
+make full
+sh tools/factor-dry-run.sh
+sh tools/check-pinned-baseline.sh
+```
 
-## Conformance and Makefile
+The integrated build covers native compilation, interpreter parity, ATS2
+checks, proof-gated Perl lowering, and the C/SUBLEQ cipher tests. The cipher
+uses SHA-256 counter-derived keystream blocks and XOR; parity tests do not
+establish independent cryptographic security.
 
-`tests/scripts/run-conformance.sh` is the end-to-end check. It requires
-`racket`, `cmp`, `nasm`, and `cc` on the path, plus two environment
-variables that name adapter commands: `FORGE_OBERON_COMPILE`, a shell
-command that invokes the compiled Oberon driver with input and output
-file arguments, and `FORGE_FACTOR_RUN`, a shell command that loads the
-Factor VM, executes the supplied IR file, and prints only its integer
-result. The script expands the fixture with Racket, byte-compares the
-result against `multiply.fir`, runs the Oberon adapter, assembles and
-links the native binary, requires exit status 96, runs the Factor
-adapter on the same IR, and requires it to print `96`.
+The unified conformance entry point remains separate:
 
-Neither adapter exists yet, so the conformance script cannot complete as shipped. The Factor side is covered separately by `tools/factor-dry-run.sh`, which runs the fixture lines through `forge.ir.reader` into `forge.vm` and `forge.runtime` and records receipts — but it does not take a `.fir` file argument or print only its integer result, so it is not a drop-in `FORGE_FACTOR_RUN` adapter. The `Makefile` exposes this: `source-test` runs the Racket tests, `conformance` runs the script with its requirements in a comment, and `clean` removes the generated module files. No Python component is used in the pipeline.
+```sh
+make conformance
+```
 
-## Measured results, 2026-12-07
+```text
++----------------------+-------------------------------------+
+| CONFORMANCE INPUT    | REQUIRED INTERFACE                  |
++----------------------+-------------------------------------+
+| FORGE_OBERON_COMPILE | IR input / NASM output paths        |
+| FORGE_FACTOR_RUN     | IR input / integer result on stdout |
+| Native fixture       | Exit status 96                      |
+| Factor fixture       | Print 96                            |
++----------------------+-------------------------------------+
+```
 
-The following were run locally on 2026-12-07. Anything not listed was
-not run.
+The conformance adapters are not shipped in the supplied README. The Factor
+dry-run harness is not a drop-in `.fir` command-line adapter.
 
-| Check | Result |
-|---|---|
-| Racket 8.18, `racket compiler/expand-tests.rkt` | exit 0 |
-| Racket 8.18, expand fixture and `cmp` against `multiply.fir` | exit 0 |
-| NASM 2.16.01, assemble `multiply.expected.asm`, link, run | assemble/link exit 0, native exit 96 |
-| ATS2 0.4.2, `patscc -tcats proof/ForgeHeap.sats` | exit 0 |
-| ATS2 0.4.2, `patscc -tcats proof/forge_gc_kernel.dats` | exit 0 |
-| Locally rebuilt `opcode-engine/engine.elf`, run | segfault, exit 139 |
-| `perl perl/forge_sexpr.pl` | exit 0, multiply 96, macro square(9) 81, overflow caught |
-| `perl perl/ebnf_dag.pl` | exit 0, 42 productions, 171 nodes, 61 shared, acyclic |
-| `perl perl/dag_seal.pl` | exit 0; tampered grammar and extra production exit 1 |
-| `perl perl/borrow_check.pl` | exit 0, 12 rejection cases |
-| `perl perl/array_check.pl` | exit 0, 17 rejection cases |
-| `perl perl/driver.pl` | exit 0, Perl result 96, ELF exit 96; invalid inputs rejected at the Racket stage |
-| ATS2 0.4.2, `patscc -tcats` on ForgeSexpr, ForgeBorrow, ForgeArray `.sats`/`.dats` | exit 0 each |
-| NASM harness `isa/forge.asm`, assemble, link, run | exit 0, 278 `P` bytes and newline; under seccomp, byte-identical output |
-| `perl perl/array_rtx_check.pl` | exit 0, 15 of 15 descriptor offsets match |
-| `perl perl/ptx_diff.pl` | exit 0, 6 value cases and 7 rejection cases match the reference |
-| `cc -std=c11 -Wall -Wextra -Werror -O2 cuda/ptx_load.c -ldl`, run | compile exit 0; run exit 2, `libcuda` absent |
-
-The Oberon and Factor toolchains are not installed locally, so the
-Oberon backend and the Factor vocabularies were not compiled or loaded
-in this environment. That was the state on 2026-12-07. Since 2026-12-28,
-Factor 0.99 loads all three Factor vocabularies, exit 0 (see Factor
-runtime above); the 2026-12-07 rows above remain as run then.
-`validation.json`
-describes the original stripped ELF passing 278 invariants with exit
-0, while the locally rebuilt `engine.elf` segfaults with exit 139.
-Those are different binaries.
-
-## Continuous integration
-
-`.github/workflows/forge.yml` defines five jobs. The `racket` job
-installs Racket 8.18 and runs the expander tests plus the expand-and-
-compare check. The `nasm` job assembles the expected fixture, links
-it, and requires exit status 96. The `ats` job installs `ats2-lang` and
-typechecks both proof files with `patscc -tcats`. The `oberon` job
-builds OBNC 0.17.2 from source and compiles `IR.Mod` only, because
-`Parser.Mod`, `X64.Mod`, and `Driver.Mod` import `Texts`, which OBNC's
-basic library does not provide; compiling them needs a `Texts` module
-first. The `factor` job installs the Factor 0.99 binary tarball, checks
-that the interpreter runs, and attempts to load `forge.vm` from the
-`runtime/` vocabulary root, which now loads exit 0 under Factor 0.99
-(see Factor runtime above).
-
+Technical references:
+[IR specification](spec/forge-core-v1.txt) |
+[ISA](isa/FORGE-ISA.md) |
+[Full compiler report](docs/full-compiler-report.md) |
+[Oberon backend](docs/oberon-obnc64-report.md) |
+[ATS2 report](docs/ats2-report.md)

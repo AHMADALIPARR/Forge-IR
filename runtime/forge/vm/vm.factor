@@ -92,11 +92,10 @@ TUPLE: forge-frame
     function pc registers ;
 
 : <forge-frame> ( fn -- frame )
-    forge-frame new
+    dup forge-frame new
         swap >>function
         0 >>pc
-        0 >>registers
-        drop ;
+        swap register-count>> [ 0 ] replicate >vector >>registers ;
 
 :: initialize-frame ( fn -- frame )
     forge-frame new
@@ -140,15 +139,16 @@ TUPLE: forge-heap
         type type-id>> heap types>> at*
         [ "duplicate type identifier" throw ] [ drop ] if
 
-        type type-id>> heap types>> set-at
+        type type type-id>> heap types>> set-at
     ] [
         "unsealed type descriptor" throw
     ] if ;
 
 :: get-type ( id heap -- type )
     id heap types>> at*
+    [ ]
     [ drop "unknown type descriptor" throw ]
-    [ nip ] if ;
+    if ;
 
 :: heap-allocate ( type-id heap -- object-id )
     type-id heap get-type :> type
@@ -168,17 +168,17 @@ TUPLE: forge-heap
 
     object id heap objects>> set-at
 
-    id 1 + heap >>next-id drop
+    heap id 1 + >>next-id drop
 
-    type size>> heap allocated-bytes>> +
-    heap >>allocated-bytes drop
+    heap heap allocated-bytes>> type size>> + >>allocated-bytes drop
 
     id ;
 
 :: get-object ( id heap -- object )
     id heap objects>> at*
+    [ ]
     [ drop "invalid object handle" throw ]
-    [ nip ] if ;
+    if ;
 
 :: heap-free ( id heap -- )
     id heap get-object :> object
@@ -188,11 +188,9 @@ TUPLE: forge-heap
             "cannot free pinned object" throw
         ] when
 
-        f object >>allocated drop
+        object f >>allocated drop
 
-        object type-id>> heap get-type size>>
-        heap allocated-bytes>> -
-        heap >>allocated-bytes drop
+        heap heap allocated-bytes>> object type-id>> heap get-type size>> - >>allocated-bytes drop
 
         id heap objects>> delete-at
     ] [
@@ -310,12 +308,13 @@ TUPLE: forge-vm
     fn id>> vm functions>> at*
     [ "duplicate function ID" throw ] [ drop ] if
 
-    fn id>> vm functions>> set-at ;
+    fn fn id>> vm functions>> set-at ;
 
 :: get-function ( id vm -- fn )
     id vm functions>> at*
+    [ ]
     [ drop "unknown function ID" throw ]
-    [ nip ] if ;
+    if ;
 
 :: current-frame ( vm -- frame )
     vm frames>> empty? [
@@ -355,17 +354,10 @@ TUPLE: forge-vm
         "function arguments exceed register file" throw
     ] when
 
-    arguments [
-        :> argument
-        arguments index :> unused
-        unused drop
-    ] each
-
-    arguments [
-        :> argument
-        arguments index drop
-    ] each
-
+    ! NOTE: two dead `each` loops that computed `arguments index`
+    ! and dropped it were removed here; their quotations did not
+    ! balance (each expects ( x -- )) and they did no work. The
+    ! loop below is the one that copies arguments into registers.
     arguments length 0 > [
         arguments length [
             :> i
@@ -380,14 +372,13 @@ TUPLE: forge-vm
     vm current-frame :> frame
 
     register -1 > [
-        register frame register-get
-        vm >>result drop
+        vm register frame register-get >>result drop
     ] when
 
     vm pop-frame drop
 
     vm frames>> empty? [
-        t vm >>halted drop
+        vm t >>halted drop
     ] when ;
 
 ! ------------------------------------------------------------
@@ -400,14 +391,44 @@ TUPLE: forge-vm
     index frame registers>> length < and ;
 
 :: valid-instruction? ( ins frame -- ? )
-    ins opcode>> {
-        OP-CONST OP-ADD OP-SUB OP-MUL OP-DIV OP-MOD
-        OP-MOVE OP-PUSH OP-POP OP-DUP OP-DROP OP-SWAP
-        OP-OVER OP-COMPARE OP-JUMP OP-JUMP-ZERO
-        OP-JUMP-NONZERO OP-ALLOC OP-FREE OP-LOAD
-        OP-STORE OP-CALL OP-RETURN OP-HALT OP-AND
-        OP-OR OP-XOR OP-NOT OP-SHL OP-SHR OP-COLLECT
-    } member? ;
+    ! NOTE: a { ... } array literal would hold the opcode words,
+    ! not their values, so member? on it is always f. Compare
+    ! the opcode value explicitly instead (as in forge.runtime).
+    ins opcode>> :> op
+    op OP-CONST =
+    op OP-ADD =
+    op OP-SUB =
+    op OP-MUL =
+    op OP-DIV =
+    op OP-MOD =
+    op OP-MOVE =
+    op OP-PUSH =
+    op OP-POP =
+    op OP-DUP =
+    op OP-DROP =
+    op OP-SWAP =
+    op OP-OVER =
+    op OP-COMPARE =
+    op OP-JUMP =
+    op OP-JUMP-ZERO =
+    op OP-JUMP-NONZERO =
+    op OP-ALLOC =
+    op OP-FREE =
+    op OP-LOAD =
+    op OP-STORE =
+    op OP-CALL =
+    op OP-RETURN =
+    op OP-HALT =
+    op OP-AND =
+    op OP-OR =
+    op OP-XOR =
+    op OP-NOT =
+    op OP-SHL =
+    op OP-SHR =
+    op OP-COLLECT =
+    or or or or or or or or or or
+    or or or or or or or or or or
+    or or or or or or or or or or ;
 
 ! ------------------------------------------------------------
 ! BINARY REGISTER OPERATIONS
@@ -417,31 +438,34 @@ TUPLE: forge-vm
     ins a>> frame register-get :> lhs
     ins b>> frame register-get :> rhs
 
-    lhs rhs operation call
+    ! NOTE: plain `call` on a quotation held in a local cannot be
+    ! inferred (unknown-macro-input). call-effect, with the
+    ! operation's ( x x -- x ) effect, is the supported form.
+    lhs rhs operation ( x x -- x ) call-effect
     ins dst>> frame register-set ;
 
 :: add-op ( ins frame -- )
-    [ + ] binary-register-op ;
+    ins frame [ + ] binary-register-op ;
 
 :: sub-op ( ins frame -- )
-    [ - ] binary-register-op ;
+    ins frame [ - ] binary-register-op ;
 
 :: mul-op ( ins frame -- )
-    [ * ] binary-register-op ;
+    ins frame [ * ] binary-register-op ;
 
 :: div-op ( ins frame -- )
     ins b>> frame register-get zero? [
         "division by zero" throw
     ] when
 
-    [ /i ] binary-register-op ;
+    ins frame [ /i ] binary-register-op ;
 
 :: mod-op ( ins frame -- )
     ins b>> frame register-get zero? [
         "modulo by zero" throw
     ] when
 
-    [ mod ] binary-register-op ;
+    ins frame [ mod ] binary-register-op ;
 
 :: compare-op ( ins frame -- )
     ins a>> frame register-get
@@ -479,7 +503,7 @@ TUPLE: forge-vm
         "invalid branch target" throw
     ] when
 
-    target frame >>pc drop ;
+    frame target >>pc drop ;
 
 :: jump-op ( ins frame -- )
     ins immediate>> frame jump-to ;
@@ -502,7 +526,9 @@ TUPLE: forge-vm
     ins a>> frame register-get :> lhs
     ins b>> frame register-get :> rhs
 
-    lhs rhs operation call
+    ! See binary-register-op: `call` on a local quotation cannot
+    ! be inferred; use call-effect with ( x x -- x ).
+    lhs rhs operation ( x x -- x ) call-effect
     ins dst>> frame register-set ;
 
 ! ------------------------------------------------------------
@@ -565,19 +591,19 @@ TUPLE: forge-vm
         ] }
 
         { OP-HALT [
-            t vm >>halted drop
+            vm t >>halted drop
         ] }
 
         { OP-AND [
-            [ bitand ] ins frame bitwise-op
+            ins frame [ bitand ] bitwise-op
         ] }
 
         { OP-OR [
-            [ bitor ] ins frame bitwise-op
+            ins frame [ bitor ] bitwise-op
         ] }
 
         { OP-XOR [
-            [ bitxor ] ins frame bitwise-op
+            ins frame [ bitxor ] bitwise-op
         ] }
 
         { OP-NOT [
@@ -610,7 +636,7 @@ TUPLE: forge-vm
     frame pc>> frame function>> code>> nth ;
 
 :: advance-pc ( frame -- )
-    frame pc>> 1 + frame >>pc drop ;
+    frame dup pc>> 1 + >>pc drop ;
 
 :: vm-step ( vm -- )
     vm halted>> [
@@ -628,7 +654,7 @@ TUPLE: forge-vm
 
     ins vm execute-instruction
 
-    vm steps>> 1 + vm >>steps drop ;
+    vm dup steps>> 1 + >>steps drop ;
 
 :: vm-run ( vm -- vm )
     [
@@ -653,14 +679,16 @@ TUPLE: forge-vm
 
 :: register-root ( object-id vm -- )
     object-id vm heap>> objects>> at*
-    [ drop "invalid root object" throw ] unless*
+    [ drop ]
+    [ drop "invalid root object" throw ]
+    if
 
     object-id vm roots>> push ;
 
 :: unregister-root ( object-id vm -- )
-    object-id vm roots>>
+    vm vm roots>>
     [ object-id = not ] filter
-    vm >>roots drop ;
+    >>roots drop ;
 
 ! ------------------------------------------------------------
 ! PRECISE MARK AND SWEEP
@@ -678,13 +706,16 @@ TUPLE: forge-vm
     ] [
         worklist pop :> object-id
 
-        marked object-id at* [
+        object-id marked at* [
             drop
         ] [
+            ! at* left f for "not marked"; drop it so the stack
+            ! is empty before marking and looking the object up.
+            drop
             t object-id marked set-at
 
             object-id heap objects>> at* [
-                nip :> object
+                :> object
 
                 object allocated>> [
                     object type-id>> heap get-type
@@ -711,10 +742,11 @@ TUPLE: forge-vm
         object-id marked at* [
             drop
         ] [
+            drop
             object-id heap heap-free
         ] if
     ] each
 
-    heap collection-count>> 1 +
-    heap >>collection-count drop ;
+    heap dup collection-count>> 1 +
+    >>collection-count drop ;
 

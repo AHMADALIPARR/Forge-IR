@@ -1,0 +1,41 @@
+TRAP forge.runtime trap-unknown: invalid instruction
+
+Restarts were invoked adding vocabularies to the search path.
+To avoid doing this in the future, add the following forms
+at the top of the source file:
+
+USING: command-line io io.files io.pathnames kernel locals
+namespaces parser sequences vocabs vocabs.loader ;
+IN: scratchpad
+
+
+Restarts were invoked adding vocabularies to the search path.
+To avoid doing this in the future, add the following forms
+at the top of the source file:
+
+USING: combinators kernel math math.parser parser sequences
+splitting strings ;
+IN: forge.ir.reader
+
+
+Restarts were invoked adding vocabularies to the search path.
+To avoid doing this in the future, add the following forms
+at the top of the source file:
+
+USING: accessors arrays assocs combinators continuations
+hashtables io io.encodings.utf8 io.files kernel math math.order
+namespaces prettyprint sequences strings vectors ;
+IN: forge.runtime
+
+
+Restarts were invoked adding vocabularies to the search path.
+To avoid doing this in the future, add the following forms
+at the top of the source file:
+
+USING: accessors arrays assocs combinators command-line
+continuations environment forge.ir.reader forge.runtime
+formatting io io.encodings.ascii io.encodings.utf8 io.files
+io.pathnames kernel locals math math.parser namespaces
+prettyprint sequences splitting strings system vectors ;
+IN: scratchpad
+

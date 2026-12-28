@@ -1,0 +1,11 @@
+RECEIPT engine=forge.vm mode=vm status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=0 halted=t trap=none
+RECEIPT engine=forge.vm mode=trap-div status=TRAP result=none steps=2 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=1 halted=f trap=division by zero
+RECEIPT engine=forge.vm mode=trap-unknown status=TRAP result=none steps=1 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=1 halted=f trap=invalid opcode
+RECEIPT engine=forge.vm mode=bench status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=0 halted=t trap=none
+BENCH engine=forge.vm mode=bench iterations=1000 total_ns=9271716 ns_per_iter=9271
+RECEIPT engine=forge.runtime mode=runtime status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+RECEIPT engine=forge.runtime mode=runtime-push status=OK result=96 steps=6 heap_objects=0 heap_bytes=0 collections=0 data_depth=3 frames=0 halted=t trap=none
+RECEIPT engine=forge.runtime mode=trap-div status=TRAP result=0 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=2 frames=1 halted=t trap=division by zero
+RECEIPT engine=forge.runtime mode=trap-unknown status=TRAP result=none steps=1 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=1 halted=t trap=invalid instruction
+RECEIPT engine=forge.runtime mode=bench status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+BENCH engine=forge.runtime mode=bench iterations=100 total_ns=2255022 ns_per_iter=22550

@@ -1,4 +1,4 @@
-TRAP forge.runtime trap-unknown: invalid instruction
+TRAP forge.runtime trap-overflow: integer overflow
 
 Restarts were invoked adding vocabularies to the search path.
 To avoid doing this in the future, add the following forms

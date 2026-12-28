@@ -22,11 +22,13 @@ run() {
 run vm multiply
 run vm trap-div
 run vm trap-unknown
+run vm trap-overflow
 run vm bench 1000
 run runtime multiply
 run runtime runtime-push
 run runtime trap-div
 run runtime trap-unknown
+run runtime trap-overflow
 run runtime bench 100
 echo "--- receipts ---"
 cat "$RECEIPT"

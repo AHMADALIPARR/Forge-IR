@@ -4,7 +4,7 @@
 ! and forge.runtime in the same Factor process makes their shared
 ! word names ( <forge-vm>, OP-CONST, register-function, vm-start,
 ! ...) ambiguous, so each engine runs in its own Factor process.
-! Modes, from command-line get: vm | trap-div | trap-unknown | bench
+! Modes, from command-line get: vm | trap-div | trap-unknown | trap-overflow | bench
 ! Optional 2nd arg for bench: iteration count (default 100).
 ! Receipts go to stdout (RECEIPT lines only) and to
 ! build/factor-dry-run-receipt.txt (appended).
@@ -83,6 +83,16 @@ SYMBOL: repo-root
     OP-RETURN 0 2 0 0 0 <forge-insn> code push
     code ;
 
+:: vm-overflow-insns ( -- seq )
+    ! ADD overflow: MAX-I64 + 1. CONST of MAX-I64 itself is in
+    ! range; the ADD must trap "integer overflow".
+    V{ } clone :> code
+    OP-CONST 0 0 0 9223372036854775807 0 <forge-insn> code push
+    OP-CONST 1 0 0 1 0 <forge-insn> code push
+    OP-ADD 2 0 1 0 0 <forge-insn> code push
+    OP-RETURN 0 2 0 0 0 <forge-insn> code push
+    code ;
+
 :: vm-unknown-insns ( -- seq )
     V{ } clone :> code
     OP-CONST 0 0 0 12 0 <forge-insn> code push
@@ -137,6 +147,15 @@ SYMBOL: repo-root
           last-trap get "TRAP forge.vm trap-unknown: " swap append write-stderr ]
         if
     ] [
+    mode "trap-overflow" = [
+        f last-trap set
+        [ vm-overflow-insns run-vm-once ] [ set-trap ] recover
+        last-trap get f =
+        [ "trap-overflow" "OK" receipt-for append-receipt ]
+        [ "trap-overflow" "TRAP" receipt-for append-receipt
+          last-trap get "TRAP forge.vm trap-overflow: " swap append write-stderr ]
+        if
+    ] [
     mode "bench" = [
         f last-trap set
         command-line get dup length 2 > [ third string>number ] [ drop 100 ] if :> n
@@ -160,7 +179,7 @@ SYMBOL: repo-root
         [ "vm" "TRAP" receipt-for append-receipt
           last-trap get "TRAP forge.vm vm: " swap append write-stderr ]
         if
-    ] if ] if ] if ;
+    ] if ] if ] if ] if ;
 
 ! --- top level ---
 0 trap-count set

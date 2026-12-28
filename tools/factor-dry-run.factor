@@ -2,7 +2,7 @@
 ! Usage (from the repo root, Factor 0.99):
 !   factor -no-user-init tools/factor-dry-run.factor <engine> <mode> [n]
 ! engine: vm | runtime
-! mode: multiply | trap-div | trap-unknown | bench | runtime-push
+! mode: multiply | trap-div | trap-unknown | trap-overflow | bench | runtime-push
 !   (runtime-push is runtime only; it PUSHes registers before MUL)
 ! n: bench iteration count (default 100)
 ! forge.vm and forge.runtime cannot be loaded in the same Factor

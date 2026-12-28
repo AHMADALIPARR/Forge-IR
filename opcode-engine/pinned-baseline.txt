@@ -1,0 +1,22 @@
+# Forge-IR pinned baseline -- opcode-engine
+# Recomputed 2026-12-28 with sha256sum; do not edit by hand.
+# Check: sh tools/check-pinned-baseline.sh (exit 0 = match, exit 1 = mismatch)
+engine.elf=1ff5d1779f06e588c6443cc8c8c18960d6ea02b41913ccededb5fb55f23b3633
+engine.bin=d51909a0305fb66f196905d8b78ee2b1eb9d201e3d020234a1a0caae298df7ea
+validation.json=7fb57c4c40050f308ab67f10c0890e3d651db9ff718476f32752635c2068810a
+engine.hex=dadafddddef0e74f4131eef80414e1727fc6de4aa2d0d7cdb7a4ed428c5aca6c
+engine.bin_bytes=117487
+engine.hex_lines=25377
+invariants=278/278
+engine.elf_entry=0x401000
+engine.elf_text_R+X_filesz=0x1caef
+engine.elf_bss_RW_memsz=0x12928
+engine.elf_exit=0
+engine.elf_stdout=278 P + newline, 0 F
+seccomp_run_engine.elf_exit=0
+seccomp_run_engine.elf_stdout=278 P + newline, 0 F
+seccomp_run_gate_deny_exit=203
+# Fault codes, kept distinct (see isa/seccomp_run.c header):
+# engine.elf attestation exit = min(failures,255); borrow/ABI violation
+# StatusBorrow = 71; seccomp pre-exec gate denial = 203; Factor VM
+# traps = Factor throw + vm error>>/halted>> + harness receipt, exit 2.

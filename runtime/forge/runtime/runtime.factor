@@ -176,7 +176,7 @@ TUPLE: typed-heap
     descriptor sealed>> [
         descriptor type-id>> heap descriptors>> at*
         [ "duplicate type identifier" throw ] [ drop ] if
-        descriptor type-id>>
+        descriptor descriptor type-id>>
         heap descriptors>>
         set-at
     ] [
@@ -185,8 +185,8 @@ TUPLE: typed-heap
 
 :: descriptor-valid? ( type-id heap -- ? )
     type-id heap descriptors>> at*
+    [ sealed>> ]
     [ drop f ]
-    [ nip sealed>> ]
     if ;
 
 :: register-object ( object heap -- )
@@ -194,7 +194,7 @@ TUPLE: typed-heap
     [ "duplicate object identifier" throw ]
     [ drop ] if
 
-    object object-id>>
+    object object object-id>>
     heap objects>>
     set-at ;
 
@@ -211,9 +211,9 @@ TUPLE: typed-heap
 
     object heap register-object
 
-    id 1 + heap >>next-object-id drop
+    heap id 1 + >>next-object-id drop
 
-    heap allocated-bytes>> size + heap >>allocated-bytes drop
+    heap heap allocated-bytes>> size + >>allocated-bytes drop
 
     object ;
 
@@ -228,15 +228,42 @@ TUPLE: typed-heap
             object pinned>>
             [ "cannot free pinned object" throw ] when
 
-            f object >>allocated drop
-            object size>> heap allocated-bytes>>
-            - heap >>allocated-bytes drop
+            object f >>allocated drop
+            heap heap allocated-bytes>> object size>> - >>allocated-bytes drop
         ] [
             "double reclamation" throw
         ] if
     ] [
         "unknown object handle" throw
     ] if ;
+
+:: heap-load ( object-id field heap -- value )
+    ! LOAD address model, modelled on forge.vm heap-load: a register
+    ! holds the object handle (object-id), immediate>> is the field
+    ! index into the object's payload, which must be a sequence.
+    object-id heap heap-object-at :> object
+    object [
+        object payload>> :> payload
+        payload sequence?
+        [ ] [ "object payload is not a field sequence" throw ] if
+        field 0 < field payload length >= or
+        [ "field index outside object" throw ] when
+        field payload nth
+    ] [ "unknown object handle" throw ] if ;
+
+:: heap-store ( value object-id field heap -- )
+    ! STORE address model, modelled on forge.vm heap-store: a register
+    ! holds the object handle, b register holds the value, immediate>>
+    ! is the field index into the object's payload sequence.
+    object-id heap heap-object-at :> object
+    object [
+        object payload>> :> payload
+        payload sequence?
+        [ ] [ "object payload is not a field sequence" throw ] if
+        field 0 < field payload length >= or
+        [ "field index outside object" throw ] when
+        value field payload set-nth
+    ] [ "unknown object handle" throw ] if ;
 
 :: register-root ( id heap -- )
     id heap heap-object-at
@@ -246,7 +273,7 @@ TUPLE: typed-heap
 :: unregister-root ( id heap -- )
     id heap roots>>
     [ id = not ] filter
-    heap >>roots drop ;
+    heap swap >>roots drop ;
 
 ! ============================================================
 ! VIRTUAL MACHINE STATE
@@ -325,8 +352,8 @@ TUPLE: forge-vm
 
 :: register-get ( id frame -- value )
     id frame registers>> at*
+    [ ]
     [ drop "undefined virtual register" throw ]
-    [ nip ]
     if ;
 
 :: register-set ( value id frame -- )
@@ -345,13 +372,12 @@ TUPLE: forge-vm
     fn name>> vm functions>> at*
     [ "duplicate function name" throw ] [ drop ] if
 
-    fn name>> vm functions>>
-    set-at ;
+    fn fn name>> vm functions>> set-at ;
 
 :: function-get ( name vm -- fn )
     name vm functions>> at*
+    [ ]
     [ drop "unknown function" throw ]
-    [ nip ]
     if ;
 
 :: frame-push ( fn vm -- )
@@ -369,67 +395,96 @@ TUPLE: forge-vm
 
     vm frames>> pop ;
 
+! Moved here (before execute-instruction) so the dispatch below
+! can call it; Factor requires words to be defined before use.
+:: vm-return ( vm -- )
+    vm frame-pop drop
+
+    vm frames>> empty?
+    [ vm t >>halted drop ] when ;
+
+:: call-function ( ins vm -- )
+    ! CALL, modelled on forge.vm call-function: immediate>> is the
+    ! callee's function key in forge.runtime's name-keyed function
+    ! table (a string name, or an integer id as registered -- the
+    ! table is key-agnostic, like forge.vm's integer ids).
+    ! Arguments come from the data stack, argument-count>> of them,
+    ! in order, into registers 0..n-1 of the new frame.
+    ins immediate>> vm function-get :> fn
+    fn vm frame-push
+    vm current-frame :> frame
+    fn argument-count>> :> argc
+    argc fn register-count>> > [
+        "function arguments exceed register file" throw
+    ] when
+    argc [ vm ds-pop ] replicate reverse :> arguments
+    argc [
+        :> i
+        i arguments nth
+        i frame register-set
+    ] each-integer ;
+
+:: return-op ( ins vm -- )
+    ! RETURN: a>> is the register holding the return value in the
+    ! current frame (-1 = no value). Pop the frame; the value, if
+    ! any, is pushed onto the data stack, where the caller (or the
+    ! harness, for the outermost frame) reads it. vm-return halts
+    ! the machine when no frames remain.
+    ins a>> -1 > [
+        ins a>> vm current-frame register-get :> value
+        vm vm-return
+        value vm ds-push
+    ] [
+        vm vm-return
+    ] if ;
+
 ! ============================================================
 ! INSTRUCTION VALIDATION
 ! ============================================================
 
 :: instruction-valid? ( ins fn -- ? )
+    ! Rewritten: the shipped or-chain had 26 ors for 20 booleans
+    ! and could never compile, and a { OP-... } literal array holds
+    ! the constant WORDS, not their integer values, so member? on
+    ! it never matches. Build the set with explicit pushes so the
+    ! constants are evaluated. The valid set is unchanged -- ALLOC,
+    ! LOAD, STORE, CALL, RETURN and FREE stay valid, as before.
     ins opcode>> :> op
-
-    ins dst>> :> dst
-    ins a>> :> a
-    ins b>> :> b
-
-    {
-        OP-CONST
-        OP-ADD
-        OP-SUB
-        OP-MUL
-        OP-DIV
-        OP-MOD
-        OP-MOVE
-        OP-COMPARE
-        OP-ALLOC
-        OP-LOAD
-        OP-STORE
-    } member? :> known-op
-
-    op OP-PUSH =
-    op OP-POP =
-    op OP-DUP =
-    op OP-DROP =
-    op OP-SWAP =
-    op OP-OVER =
-    op OP-JUMP =
-    op OP-JUMP-ZERO =
-    op OP-JUMP-NONZERO =
-    op OP-CALL =
-    op OP-RETURN =
-    op OP-HALT =
-    op OP-FREE =
-    op OP-AND =
-    op OP-OR =
-    op OP-XOR =
-    op OP-NOT =
-    op OP-SHL =
-    op OP-SHR =
-
-    or or or or or or or or or or or or or or or or or or
-    or or or or or or or or :> supported
-
-    known-op supported or [
-        t
-    ] [
-        f
-    ] if ;
-
-! ============================================================
-! ARITHMETIC
-! ============================================================
-
-:: arithmetic-binary ( op vm -- value )
-    vm ds-pop :> rhs
-    vm ds-pop :> lhs
+    V{ } clone :> valid
+    OP-CONST valid push
+    OP-ADD valid push
+    OP-SUB valid push
+    OP-MUL valid push
+    OP-DIV valid push
+    OP-MOD valid push
+    OP-MOVE valid push
+    OP-PUSH valid push
+    OP-POP valid push
+    OP-DUP valid push
+    OP-DROP valid push
+    OP-SWAP valid push
+    OP-OVER valid push
+    OP-COMPARE valid push
+    OP-JUMP valid push
+    OP-JUMP-ZERO valid push
+    OP-JUMP-NONZERO valid push
+    OP-ALLOC valid push
+    OP-FREE valid push
+    OP-LOAD valid push
+    OP-STORE valid push
+    OP-CALL valid push
+    OP-RETURN valid push
+    OP-HALT valid push
+    OP-AND valid push
+    OP-OR valid push
+    OP-XOR valid push
+    OP-NOT valid push
+    OP-SHL valid push
+    OP-SHR valid push
+    op valid member? ;
+:: arithmetic-binary ( op ins frame -- value )
+    ins a>> frame register-get :> lhs
+    ins b>> frame register-get :> rhs
 
     op OP-ADD = [ lhs rhs + ]
     [ op OP-SUB = [ lhs rhs - ]
@@ -447,9 +502,9 @@ TUPLE: forge-vm
       ] if
     ] if ;
 
-:: bitwise-binary ( op vm -- value )
-    vm ds-pop :> rhs
-    vm ds-pop :> lhs
+:: bitwise-binary ( op ins frame -- value )
+    ins a>> frame register-get :> lhs
+    ins b>> frame register-get :> rhs
 
     op OP-AND = [ lhs rhs bitand ]
     [ op OP-OR = [ lhs rhs bitor ]
@@ -465,7 +520,7 @@ TUPLE: forge-vm
 ! ============================================================
 
 :: set-pc ( target frame -- )
-    target frame >>pc drop ;
+    frame target >>pc drop ;
 
 :: jump-target-valid? ( target fn -- ? )
     target integer?
@@ -482,6 +537,9 @@ TUPLE: forge-vm
 ! ============================================================
 
 :: execute-instruction ( ins vm -- )
+    ! Dispatch rewritten with case (like forge.vm): the shipped
+    ! nested-if chain was missing most of its ifs (22 levels, 4 ifs)
+    ! and could never compile in Factor 0.99.
     vm current-frame :> frame
     frame function>> :> fn
 
@@ -490,96 +548,64 @@ TUPLE: forge-vm
 
     ins opcode>> :> op
 
-    op OP-CONST = [
-        ins immediate>> ins dst>> frame register-set
-    ] [
-    op OP-MOVE = [
-        ins a>> frame register-get
-        ins dst>> frame register-set
-    ] [
-    op OP-PUSH = [
-        ins a>> frame register-get vm ds-push
-    ] [
-    op OP-POP = [
-        vm ds-pop ins dst>> frame register-set
-    ] [
-    op OP-DUP = [ vm ds-dup ] [
-    op OP-DROP = [ vm ds-drop ] [
-    op OP-SWAP = [ vm ds-swap ] [
-    op OP-OVER = [ vm ds-over ] [
-    op OP-ADD = [
-        op vm arithmetic-binary
-        ins dst>> frame register-set
-    ] [
-    op OP-SUB = [
-        op vm arithmetic-binary
-        ins dst>> frame register-set
-    ] [
-    op OP-MUL = [
-        op vm arithmetic-binary
-        ins dst>> frame register-set
-    ] [
-    op OP-DIV = [
-        op vm arithmetic-binary
-        ins dst>> frame register-set
-    ] [
-    op OP-MOD = [
-        op vm arithmetic-binary
-        ins dst>> frame register-set
-    ] [
-    op OP-AND = [
-        op vm bitwise-binary
-        vm ds-push
-    ] [
-    op OP-OR = [
-        op vm bitwise-binary
-        vm ds-push
-    ] [
-    op OP-XOR = [
-        op vm bitwise-binary
-        vm ds-push
-    ] [
-    op OP-SHL = [
-        op vm bitwise-binary
-        vm ds-push
-    ] [
-    op OP-SHR = [
-        op vm bitwise-binary
-        vm ds-push
-    ] [
-    op OP-NOT = [
-        vm ds-pop
-        bitnot
-        vm ds-push
-    ] [
-    op OP-COMPARE = [
-        ins a>> frame register-get :> lhs
-        ins b>> frame register-get :> rhs
-        lhs rhs =
-        ins dst>> frame register-set
-    ] [
-    op OP-JUMP = [
-        ins immediate>> frame execute-jump
-    ] [
-    op OP-JUMP-ZERO = [
-        vm ds-pop zero?
-        [ ins immediate>> frame execute-jump ]
-        [ ] if
-    ] [
-    op OP-JUMP-NONZERO = [
-        vm ds-pop zero?
-        [ ] [ ins immediate>> frame execute-jump ] if
-    ] [
-    op OP-HALT = [
-        t vm >>halted drop
-    ] [
-        "unsupported instruction" throw
-    ] if ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ] ;
-
-! ============================================================
-! INSTRUCTION POINTER
-! ============================================================
-
+    op {
+        { OP-CONST [ ins immediate>> ins dst>> frame register-set ] }
+        { OP-MOVE [ ins a>> frame register-get ins dst>> frame register-set ] }
+        { OP-PUSH [ ins a>> frame register-get vm ds-push ] }
+        { OP-POP [ vm ds-pop ins dst>> frame register-set ] }
+        { OP-DUP [ vm ds-dup ] }
+        { OP-DROP [ vm ds-drop ] }
+        { OP-SWAP [ vm ds-swap ] }
+        { OP-OVER [ vm ds-over ] }
+        { OP-ADD [ op ins frame arithmetic-binary ins dst>> frame register-set ] }
+        { OP-SUB [ op ins frame arithmetic-binary ins dst>> frame register-set ] }
+        { OP-MUL [ op ins frame arithmetic-binary ins dst>> frame register-set ] }
+        { OP-DIV [ op ins frame arithmetic-binary ins dst>> frame register-set ] }
+        { OP-MOD [ op ins frame arithmetic-binary ins dst>> frame register-set ] }
+        { OP-AND [ op ins frame bitwise-binary ins dst>> frame register-set ] }
+        { OP-OR [ op ins frame bitwise-binary ins dst>> frame register-set ] }
+        { OP-XOR [ op ins frame bitwise-binary ins dst>> frame register-set ] }
+        { OP-SHL [ op ins frame bitwise-binary ins dst>> frame register-set ] }
+        { OP-SHR [ op ins frame bitwise-binary ins dst>> frame register-set ] }
+        { OP-NOT [ ins a>> frame register-get bitnot ins dst>> frame register-set ] }
+        { OP-COMPARE [
+            ins a>> frame register-get :> lhs
+            ins b>> frame register-get :> rhs
+            lhs rhs =
+            ins dst>> frame register-set
+        ] }
+        { OP-JUMP [ ins immediate>> frame execute-jump ] }
+        { OP-JUMP-ZERO [
+            ins a>> frame register-get zero?
+            [ ins immediate>> frame execute-jump ] [ ] if
+        ] }
+        { OP-JUMP-NONZERO [
+            ins a>> frame register-get zero?
+            [ ] [ ins immediate>> frame execute-jump ] if
+        ] }
+        { OP-ALLOC [
+            ins immediate>>
+            ins a>> frame register-get
+            ins b>> frame register-get
+            vm heap>> heap-allocate
+            object-id>>
+            ins dst>> frame register-set
+        ] }
+        { OP-FREE [ ins a>> frame register-get vm heap>> heap-free ] }
+        { OP-LOAD [
+            ins a>> frame register-get
+            ins immediate>> vm heap>> heap-load
+            ins dst>> frame register-set
+        ] }
+        { OP-STORE [
+            ins b>> frame register-get
+            ins a>> frame register-get
+            ins immediate>> vm heap>> heap-store
+        ] }
+        { OP-CALL [ ins vm call-function ] }
+        { OP-RETURN [ ins vm return-op ] }
+        { OP-HALT [ vm t >>halted drop ] }
+    } case ;
 :: current-instruction ( frame -- ins )
     frame pc>> :> pc
     frame function>> code>> :> code
@@ -588,27 +614,54 @@ TUPLE: forge-vm
     pc code length >= or
     [ "program counter outside function" throw ] when
 
-    code pc nth ;
+    pc code nth ;
 
 :: advance-pc ( frame -- )
-    frame pc>> 1 + frame >>pc drop ;
+    frame dup pc>> 1 + >>pc drop ;
+
+! Convert a thrown error object to a string message for vm-fail.
+! A string throw is the string itself; any other error object is
+! unparsed (e.g. a tuple such as T{ division-by-zero ... }).
+: trap-message ( error -- string )
+    dup string? [ ] [ unparse ] if ;
+
+! Moved here (before vm-step) so vm-step can call it; Factor
+! requires words to be defined before use. Contract: on a fault,
+! vm-step records the trap message in vm error>> and sets
+! halted>> to t, then rethrows the original error.
+:: vm-fail ( message vm -- )
+    vm message >>error drop
+    vm t >>halted drop ;
 
 :: vm-step ( vm -- )
-    vm halted>> [ "machine already halted" throw ] when
+    [
+        vm halted>> [ "machine already halted" throw ] when
 
-    vm instruction-count>> vm maximum-instructions>> >=
-    [ "instruction budget exceeded" throw ] when
+        vm instruction-count>> vm maximum-instructions>> >=
+        [ "instruction budget exceeded" throw ] when
 
-    vm current-frame :> frame
-    frame current-instruction :> ins
+        vm current-frame :> frame
+        frame current-instruction :> ins
 
-    ins vm execute-instruction
+        ! Advance pc BEFORE execute, like forge.vm: jumps (including
+        ! conditional jumps) then set pc to their target, and CALL /
+        ! RETURN advance the caller frame before the callee runs.
+        ! Advancing after execute would land a taken conditional
+        ! jump at target+1, because only OP-JUMP skipped the advance.
+        frame advance-pc
 
-    ins opcode>> OP-JUMP =
-    [ ]
-    [ frame advance-pc ] if
+        ins vm execute-instruction
 
-    1 vm instruction-count>> + vm >>instruction-count drop ;
+        vm dup instruction-count>> 1 + >>instruction-count drop
+    ] [
+        ! WIRING (not removal): record the fault in the vm, then
+        ! rethrow the original error so the outer caller still sees
+        ! the trap. Contract: after a trap, vm error>> is the trap
+        ! message string, vm halted>> is t, and the trap propagates
+        ! to the outer caller (harness exit 2).
+        dup trap-message vm vm-fail
+        throw
+    ] recover ;
 
 ! ============================================================
 ! PROGRAM EXECUTION
@@ -678,22 +731,12 @@ TUPLE: quotation
     q vm combinator-apply ;
 
 ! ============================================================
-! FUNCTION RETURN
-! ============================================================
-
-:: vm-return ( vm -- )
-    vm frame-pop drop
-
-    vm frames>> empty?
-    [ t vm >>halted drop ] when ;
+! FUNCTION RETURN -- vm-return lives in FRAME MANAGEMENT above,
+! moved there so execute-instruction can call it.
 
 ! ============================================================
-! DIAGNOSTICS
-! ============================================================
-
-:: vm-fail ( message vm -- )
-    message vm >>error drop
-    t vm >>halted drop ;
+! DIAGNOSTICS -- vm-fail lives before vm-step (see above), moved
+! there so vm-step can call it.
 
 :: vm-valid? ( vm -- ? )
     vm data>> length MAX-STACK <=

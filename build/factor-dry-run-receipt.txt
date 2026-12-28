@@ -1,0 +1,50 @@
+RECEIPT engine=forge.vm mode=vm status=TRAP result=none steps=0 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=0 halted=f trap=T{ not-compiled
+    { word register-function }
+    { error
+        T{ effect-error
+            { inferred ( x x x -- ) }
+            { declared ( fn vm -- ) }
+        }
+    }
+}
+RECEIPT engine=forge.vm mode=trap-div status=TRAP result=none steps=0 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=0 halted=f trap=T{ not-compiled
+    { word register-function }
+    { error
+        T{ effect-error
+            { inferred ( x x x -- ) }
+            { declared ( fn vm -- ) }
+        }
+    }
+}
+RECEIPT engine=forge.vm mode=trap-unknown status=TRAP result=none steps=0 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=0 halted=f trap=T{ not-compiled
+    { word register-function }
+    { error
+        T{ effect-error
+            { inferred ( x x x -- ) }
+            { declared ( fn vm -- ) }
+        }
+    }
+}
+RECEIPT engine=forge.vm mode=bench status=TRAP result=none steps=0 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=0 halted=f trap=T{ not-compiled
+    { word register-function }
+    { error
+        T{ effect-error
+            { inferred ( x x x -- ) }
+            { declared ( fn vm -- ) }
+        }
+    }
+}
+RECEIPT engine=forge.runtime mode=runtime status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+RECEIPT engine=forge.runtime mode=runtime-push status=OK result=96 steps=6 heap_objects=0 heap_bytes=0 collections=0 data_depth=3 frames=0 halted=t trap=none
+RECEIPT engine=forge.runtime mode=trap-div status=TRAP result=0 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=2 frames=1 halted=t trap=division by zero
+RECEIPT engine=forge.runtime mode=trap-unknown status=TRAP result=none steps=1 heap_objects=0 heap_bytes=0 collections=0 data_depth=0 frames=1 halted=t trap=invalid instruction
+RECEIPT engine=forge.runtime mode=bench status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+BENCH engine=forge.runtime mode=bench iterations=100 total_ns=2275520 ns_per_iter=22755
+RECEIPT engine=forge.runtime mode=bench status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+BENCH engine=forge.runtime mode=bench iterations=1 total_ns=232569 ns_per_iter=232569
+RECEIPT engine=forge.runtime mode=bench status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+BENCH engine=forge.runtime mode=bench iterations=10 total_ns=364378 ns_per_iter=36437
+RECEIPT engine=forge.runtime mode=bench status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+BENCH engine=forge.runtime mode=bench iterations=100 total_ns=1986475 ns_per_iter=19864
+RECEIPT engine=forge.runtime mode=bench status=OK result=96 steps=4 heap_objects=0 heap_bytes=0 collections=0 data_depth=1 frames=0 halted=t trap=none
+BENCH engine=forge.runtime mode=bench iterations=1000 total_ns=11649475 ns_per_iter=11649

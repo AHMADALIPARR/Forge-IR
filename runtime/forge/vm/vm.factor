@@ -14,15 +14,16 @@
 ! Ignorantia juris non excusat.
 ! ========================================================================
 
-Copyright (C) 2026 ERRANT DIGITAL INSTITUTE OF TECHNOLOGY (SEIT NGO) % SNAPKITTY COLLECTIVE
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// See LICENSE-AGPL and LICENSE-COMMERCIAL in this repository for license terms.
+! Copyright (C) 2026 ERRANT DIGITAL INSTITUTE OF TECHNOLOGY (SEIT NGO) % SNAPKITTY COLLECTIVE
+! // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+! // See LICENSE-AGPL and LICENSE-COMMERCIAL in this repository for license terms.
 
 
 USING: accessors assocs combinators kernel locals math
        sequences vectors hashtables ;
 
 IN: forge.vm
+DEFER: collect-heap
 
 ! ------------------------------------------------------------
 ! CANONICAL OPCODES
@@ -717,4 +718,3 @@ TUPLE: forge-vm
     heap collection-count>> 1 +
     heap >>collection-count drop ;
 
-END

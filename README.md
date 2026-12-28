@@ -194,9 +194,9 @@ loaders and `Texts`. `IR.Mod` imports nothing.
 root is `runtime/`, giving `forge.ir.reader`, `forge.vm`, and
 `forge.runtime`.
 
-`forge.ir.reader` (91 lines) parses canonical IR instruction lines, checking canonical integers by round-tripping through `number>string`, single-space field joins, operand counts, and register ranges, for exactly the six IR v1 opcodes.
+`forge.ir.reader` (106 lines) parses canonical IR instruction lines, checking canonical integers by round-tripping through `number>string`, single-space field joins, operand counts, and register ranges, for exactly the six IR v1 opcodes.
 
-`forge.vm` (704 lines) is a register-and-stack virtual machine with a
+`forge.vm` (781 lines) is a register-and-stack virtual machine with a
 wider opcode set than IR v1: 31 opcodes numbered 0 to 30, from
 `OP-CONST`, arithmetic including `OP-DIV` and `OP-MOD`, stack operations
 `OP-PUSH` through `OP-OVER`, `OP-COMPARE`, three jumps, heap operations
@@ -206,28 +206,64 @@ entries, 256 registers, 4096 frames, and 10000000 instructions. It
 defines instruction, function, frame, type, object, heap, and VM
 tuples; a typed heap with allocation, field load and store, and roots;
 data-stack and register accessors; per-opcode execution words; and
-`vm-step`, `vm-run`, and `vm-start`. Collection is precise mark and
-sweep: `collect-heap` walks from the root set through pointer fields
-of allocated objects, marks reachable object IDs in a hashtable, frees
-every unmarked object, and increments the collection count.
+`vm-step`, `vm-run`, and `vm-start`. ALU operations are register–register
+(`a`/`b` → `dst`); the data stack is only for the explicit stack
+operations and, in `forge.runtime`, for `CALL` arguments / `RETURN`
+values. Collection is
+precise mark and sweep: `collect-heap` walks from the root set through
+pointer fields of allocated objects, marks reachable object IDs in a
+hashtable, frees every unmarked object, and increments the collection
+count. Signed-64 arithmetic is checked: `CONST`, `ADD`, `SUB`, `MUL`,
+and `DIV` (`MIN_I64 / -1`) trap with `"integer overflow"` out of range;
+`SHL` is the documented exception and is unchecked (see
+`isa/FORGE-ISA.md` §4.8).
 
-`forge.runtime` (1190 lines) is a second, overlapping runtime: 30
+`forge.runtime` (779 lines) is a second, overlapping runtime: 30
 opcodes numbered 0 to 29 (the same list without `OP-COLLECT`), limits
 of 256 registers, 65536 stack entries, 65536 heap objects, and 4096
 functions, a typed heap with type descriptors carrying size, alignment,
 fields, and pointer maps, root registration, quotations with
 `quotation-execute` and combinators, and `forge-runtime-version`
-returning `FORGE FACTOR RUNTIME 0.1.0` as the `MAIN:` entry. Only the
-first 697 lines are Factor; the remaining 492 lines after `MAIN:` are
-additional material Factor would parse as
-words. All three files also begin with an un-commented copyright line
-before the SPDX comment lines, which Factor likewise parses as words.
-As shipped, these files need header and trailing-content fixes before
-a Factor image will load them.
+returning `FORGE FACTOR RUNTIME 0.1.0` as the `MAIN:` entry. Like
+`forge.vm` it is register–register for ALU operations, and
+`CALL`/`RETURN`/`ALLOC`/`FREE`/`LOAD`/`STORE` are all dispatched.
+Its fault recording differs from `forge.vm`: a trap is recorded via
+`vm-fail` (`error>>` set to the trap message, `halted>>` set) and then
+rethrown, so the caller still sees the throw and the VM state still
+records it; `forge.vm` has no error slot and throws directly.
+
+Factor 0.99 loads all three vocabularies from the `runtime/`
+vocabulary root, exit 0, and `forge.runtime` prints
+`FORGE FACTOR RUNTIME 0.1.0`. The opcode table for both VMs is
+`isa/FORGE-ISA.md` §4.7 (opcodes 0–30, Factor VM numbering, not the
+x86 encoding of `engine.bin`); §4.8 documents checked overflow and
+§4.9 states that borrow/array rules (`isa/borrow.inc`,
+`isa/array.inc`) are out of scope for the Factor VMs.
+
+`tools/factor-dry-run.sh` is the Factor dry-run harness: it parses the
+multiply fixture lines with `forge.ir.reader`, runs them through
+`forge.vm` and then `forge.runtime`, and writes receipts to
+`build/factor-dry-run-receipt.txt`. Both VMs return 96 in 4 steps.
+Traps are caught in-Factor and recorded as receipts with exit 2:
+division by zero and `"integer overflow"` both trap in both VMs.
+Benchmarks from the same harness (fresh run, 2026-12-28):
+`forge.vm` 8,642 ns/iter over 1000 iterations,
+`forge.runtime` 22,181 ns/iter over 100 iterations.
+
+`opcode-engine/engine.elf` is kept as a sealed oracle, not a Factor
+target: it exits 0 with 278 `P` characters, and its hashes are pinned
+in `opcode-engine/pinned-baseline.txt` and checked by
+`tools/check-pinned-baseline.sh` (exit 0). Fault codes are kept
+distinct: the engine attestation exit is `min(failures, 255)`,
+borrow/ABI violation is `StatusBorrow = 71`, the seccomp pre-exec
+gate denial is 203, and Factor VM traps surface with exit 2.
 
 Neither vocabulary includes a command-line entry that reads a `.fir`
 file and prints its result; that adapter is part of the conformance
-setup described below and does not exist yet.
+setup described below and does not exist yet. PR #4 (Factor load
+fixes) and PR #5 (Lean/Forth, dry-run, runtime dispatch/ALU,
+`vm-fail`, seccomp gate, pinned baseline) are merged; PR #6 (opcode
+table and checked overflow) is open.
 
 ## ATS2 proof boundary
 
@@ -436,8 +472,9 @@ files and gates `perl/driver.pl`, `perl/vtpu_lower.pl`, and
 `perl/forge_sexpr.pl --build`. `cipher/` is a vetted SHA-256 hash-CTR
 stream cipher (keystream block `SHA-256(key || counter)`, XOR) in C
 and SUBLEQ, with 13 checks each and identical keystream blocks in
-both. The Factor runtime leg is not run: the Factor language runtime
-is not installed here, and `make conformance` needs its adapter.
+both. The Factor runtime leg is run by the dry-run harness
+(`sh tools/factor-dry-run.sh`, see Factor runtime above), not by
+`make conformance`, which still needs its adapter.
 Full measured results are in `docs/full-compiler-report.md`.
 
 ## Conformance and Makefile
@@ -453,7 +490,7 @@ result against `multiply.fir`, runs the Oberon adapter, assembles and
 links the native binary, requires exit status 96, runs the Factor
 adapter on the same IR, and requires it to print `96`.
 
-Neither adapter exists yet, so the conformance script cannot complete as shipped. The `Makefile` exposes this: `source-test` runs the Racket tests, `conformance` runs the script with its requirements in a comment, and `clean` removes the generated module files. No Python component is used in the pipeline.
+Neither adapter exists yet, so the conformance script cannot complete as shipped. The Factor side is covered separately by `tools/factor-dry-run.sh`, which runs the fixture lines through `forge.ir.reader` into `forge.vm` and `forge.runtime` and records receipts — but it does not take a `.fir` file argument or print only its integer result, so it is not a drop-in `FORGE_FACTOR_RUN` adapter. The `Makefile` exposes this: `source-test` runs the Racket tests, `conformance` runs the script with its requirements in a comment, and `clean` removes the generated module files. No Python component is used in the pipeline.
 
 ## Measured results, 2026-12-07
 
@@ -482,7 +519,10 @@ not run.
 
 The Oberon and Factor toolchains are not installed locally, so the
 Oberon backend and the Factor vocabularies were not compiled or loaded
-in this environment. `validation.json`
+in this environment. That was the state on 2026-12-07. Since 2026-12-28,
+Factor 0.99 loads all three Factor vocabularies, exit 0 (see Factor
+runtime above); the 2026-12-07 rows above remain as run then.
+`validation.json`
 describes the original stripped ELF passing 278 invariants with exit
 0, while the locally rebuilt `engine.elf` segfaults with exit 139.
 Those are different binaries.
@@ -499,6 +539,6 @@ builds OBNC 0.17.2 from source and compiles `IR.Mod` only, because
 basic library does not provide; compiling them needs a `Texts` module
 first. The `factor` job installs the Factor 0.99 binary tarball, checks
 that the interpreter runs, and attempts to load `forge.vm` from the
-`runtime/` vocabulary root, which will fail until the un-commented
-copyright header lines are fixed.
+`runtime/` vocabulary root, which now loads exit 0 under Factor 0.99
+(see Factor runtime above).
 

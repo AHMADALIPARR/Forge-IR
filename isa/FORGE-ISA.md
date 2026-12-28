@@ -327,6 +327,131 @@ A FORGE runtime hosting this ISA needs no other kernel surface.
   there are no branch tables and no data-dependent control flow
   beyond loops (32 backward branches) and `fib` recursion.
 
+### 4.7 Forge VM opcode table (0–30) — the IR execution boundary
+
+This table is the Factor VM numbering (`OP-CONST` 0 … `OP-COLLECT` 30
+in `runtime/forge/vm/vm.factor` and `runtime/forge/runtime/runtime.factor`).
+It is **not** the x86-64 encoding of `engine.bin`: §4.2 above is the
+measured x86 mnemonic classes of that sealed image. The two layers are
+distinct — this table is the opcode/ABI boundary for executing FORGE IR;
+`engine.bin`'s 25,377 x86 instructions are a separate, sealed image
+(§3, §5). IR v1 (`spec/forge-core-v1.txt`) uses only six of these:
+`CONST/MOVE/ADD/SUB/MUL/RETURN` (0, 6, 1, 2, 3, 22).
+
+Instruction format in both VMs: `opcode dst a b immediate source-line`.
+Registers are zero-based, 256 max; `dst`/`a`/`b` are register indices,
+`immediate` is a signed-64 value or a jump/call target or a field index,
+depending on the opcode. Both VMs are register–register for ALU ops
+(`a`/`b` → `dst`); the data stack is only for `PUSH/POP/DUP/DROP/SWAP/OVER`
+and for `CALL` arguments / `RETURN` values in `forge.runtime`.
+
+| # | Name | Operands | Semantics |
+|---|---|---|---|
+| 0 | CONST | `dst`, `immediate` | `dst ← immediate`, checked i64 (trap `"integer overflow"` if out of range) |
+| 1 | ADD | `dst`, `a`, `b` | `dst ← a + b`, checked i64 |
+| 2 | SUB | `dst`, `a`, `b` | `dst ← a − b`, checked i64 |
+| 3 | MUL | `dst`, `a`, `b` | `dst ← a × b`, checked i64 |
+| 4 | DIV | `dst`, `a`, `b` | `dst ← a /i b`; trap `"division by zero"`; `MIN_I64 / −1` traps `"integer overflow"` |
+| 5 | MOD | `dst`, `a`, `b` | `dst ← a mod b`; trap `"modulo by zero"`; unchecked (result bounded by divisor) |
+| 6 | MOVE | `dst`, `a` | `dst ← a` |
+| 7 | PUSH | `a` | push register `a` onto the data stack |
+| 8 | POP | `dst` | `dst ← pop` data stack |
+| 9 | DUP | — | duplicate data-stack top |
+| 10 | DROP | — | drop data-stack top |
+| 11 | SWAP | — | swap data-stack top two |
+| 12 | OVER | — | push second data-stack element |
+| 13 | COMPARE | `dst`, `a`, `b` | `dst ← (a = b)` (t/f) |
+| 14 | JUMP | `immediate` | `pc ← immediate` |
+| 15 | JUMP-ZERO | `a`, `immediate` | if register `a` = 0 then `pc ← immediate` |
+| 16 | JUMP-NONZERO | `a`, `immediate` | if register `a` ≠ 0 then `pc ← immediate` |
+| 17 | ALLOC | `dst`, `immediate` (+ `a`, `b` in `forge.runtime` only) | `dst ←` new object handle; see ALLOC divergence below |
+| 18 | FREE | `a` | free handle in register `a`; traps on pinned / double / unknown handle |
+| 19 | LOAD | `dst`, `a`, `immediate` | `dst ← payload[field immediate]` of handle in register `a`; trap `"field index outside object"` / `"unknown object handle"` |
+| 20 | STORE | `a`, `b`, `immediate` | `payload[field immediate]` of handle in register `a` ← register `b`; same traps as LOAD |
+| 21 | CALL | `immediate` | call function keyed by `immediate`; `argument-count` args popped from the data stack into registers 0..n−1 of the new frame |
+| 22 | RETURN | `a` | return register `a` (−1 = no value); frame popped; machine halts when no frames remain |
+| 23 | HALT | — | `halted ← t` |
+| 24 | AND | `dst`, `a`, `b` | `dst ← a bitand b` |
+| 25 | OR | `dst`, `a`, `b` | `dst ← a bitor b` |
+| 26 | XOR | `dst`, `a`, `b` | `dst ← a bitxor b` |
+| 27 | NOT | `dst`, `a` | `dst ← bitnot a` |
+| 28 | SHL | `dst`, `a`, `b` | `dst ← a shift b` (unchecked — see §4.8) |
+| 29 | SHR | `dst`, `a`, `b` | `dst ← a shift −b` (arithmetic right shift) |
+| 30 | COLLECT | — | `forge.vm` only: precise mark-and-sweep over registered roots; `forge.runtime` has no `OP-COLLECT` (`instruction-valid?` returns false) |
+
+Recorded divergences between the two VMs (same numbers, different
+behaviour — do not assume one from the other):
+
+- **ALLOC (17):** `forge.vm` takes only `immediate` as the type id and
+  allocates a payload of `f`-filled fields sized by the type's field
+  count. `forge.runtime` takes `immediate` as the type id, register `a`
+  as the size, and register `b` as the payload.
+- **CALL (21) keys:** `forge.vm` keys functions by integer id;
+  `forge.runtime` keys them by name (string, or an integer id as
+  registered — the table is key-agnostic).
+- **RETURN (22) delivery:** `forge.vm` writes the value to `vm result>>`;
+  `forge.runtime` pushes it onto the data stack, where the caller (or
+  the harness, for the outermost frame) reads it. `forge.runtime`'s VM
+  has no `result>>` slot.
+- **Run loop:** `forge.vm` `vm-run` stops on `halted` **or** empty frames;
+  `forge.runtime` `vm-run` stops only on `halted`, so a RETURN-less
+  program runs off the end and traps `"program counter outside function"`.
+  `forge.vm` `current-instruction` has no bounds check — pc off the end
+  is a Factor array error, not a Forge trap.
+- **Fault recording:** both VMs throw named strings that propagate out
+  of `vm-step`/`vm-run`. `forge.runtime` additionally records the fault
+  via `vm-fail` (`error>>` = trap message, `halted>>` = t) and rethrows;
+  `forge.vm` has no error slot.
+
+### 4.8 Checked signed-64 overflow
+
+Per `spec/forge-core-v1.txt`, V1 arithmetic values are signed 64-bit
+two's-complement and operations use checked overflow, failing on
+overflow. Factor integers are exact (bignums past the fixnum range),
+so `+`/`*` never wrap — an out-of-range result must be trapped
+explicitly, and both VMs now do so with the named trap
+`"integer overflow"` (range `−2^63 … 2^63−1`):
+
+- Checked: `CONST` (immediate out of range), `ADD`, `SUB`, `MUL`,
+  `DIV` (only the `MIN_I64 / −1` case; all other quotients are in range).
+- Unchecked, by construction: `MOD` (result bounded by the divisor),
+  `AND`/`OR`/`XOR`/`NOT`/`SHR` (bitwise results of i64 operands stay in
+  i64 range).
+- Known gap: `SHL` is unchecked — a left shift can produce a value
+  outside i64 range and it is stored as-is. Not claimed as checked.
+
+Verified by `tools/factor-dry-run.sh` (`trap-overflow` mode, both VMs):
+`MAX_I64 + 1`, `MIN_I64 − 1`, `3037000500 × 3037000500`, and
+`MIN_I64 / −1` all trap `"integer overflow"`; `12 × 8` still returns 96.
+
+### 4.9 Borrow / array — out of scope for the Factor VMs
+
+`isa/borrow.inc` (borrow states OWNED 0 / SHARED 1 / MUT 2 / CONSUMED 3,
+generation tokens, `forge_borrow_fail`) and `isa/array.inc` /
+`isa/array_rtx.h` (96-byte descriptor: rank ≤ 8, shape/stride, len/span
+≤ capacity, borrow state, generation id, purity-gated memo, exit-leak
+check) define an ownership/array ABI for the NASM/Perl/ATS/C11 layers.
+**The Factor VMs do not enforce any of it.** No borrow state,
+generation token, rank/shape/stride, memo purity gate, or borrowed-at-exit
+check exists in `forge.vm` or `forge.runtime`, and this document no
+longer implies otherwise.
+
+What the Factor VMs *do* enforce on the heap, and the only array/borrow
+piece implemented there:
+
+- `LOAD`/`STORE` field-index bounds: trap `"field index outside object"`
+  when the field index is outside the payload sequence.
+- Unknown handle: trap `"unknown object handle"` / `"invalid object handle"`.
+- Pinned free and double reclamation: traps `"cannot free pinned object"`,
+  `"object already reclaimed"` / `"double reclamation"`.
+
+Fault codes stay distinct and are not overloaded: borrow/ABI violation is
+`StatusBorrow = 71` (`borrow.inc`/`array.inc` fail path); the sealed
+`engine.elf` attestation exit is `min(failures, 255)`; the seccomp
+pre-exec gate denial is 203; Factor VM traps are Factor throws with a
+named message, recorded in `forge.runtime` via `vm-fail`, and surface in
+the dry-run harness with exit 2.
+
 ## 5. Reproduction
 
 ```sh

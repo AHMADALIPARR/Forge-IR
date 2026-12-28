@@ -434,6 +434,24 @@ TUPLE: forge-vm
 ! BINARY REGISTER OPERATIONS
 ! ------------------------------------------------------------
 
+! ------------------------------------------------------------
+! CHECKED SIGNED-64 ARITHMETIC
+! ------------------------------------------------------------
+! spec/forge-core-v1.txt: V1 arithmetic values are signed 64-bit
+! two's-complement; operations use checked overflow and fail on
+! overflow. Factor integers are exact (bignums past the fixnum
+! range, +/-2^61), so +/* never wrap -- an out-of-range result
+! must be trapped explicitly instead of silently stored.
+
+CONSTANT: MAX-I64 9223372036854775807
+CONSTANT: MIN-I64 -9223372036854775808
+
+: i64? ( n -- ? )
+    dup MIN-I64 >= swap MAX-I64 <= and ;
+
+: check-i64 ( n -- n )
+    dup i64? [ ] [ drop "integer overflow" throw ] if ;
+
 :: binary-register-op ( ins frame operation -- )
     ins a>> frame register-get :> lhs
     ins b>> frame register-get :> rhs
@@ -444,21 +462,32 @@ TUPLE: forge-vm
     lhs rhs operation ( x x -- x ) call-effect
     ins dst>> frame register-set ;
 
+! Checked variant: ADD/SUB/MUL/DIV trap "integer overflow" when
+! the exact result is outside signed 64-bit range. MOD is
+! unchecked (its result is bounded by the divisor's magnitude).
+:: binary-register-op-checked ( ins frame operation -- )
+    ins a>> frame register-get :> lhs
+    ins b>> frame register-get :> rhs
+
+    lhs rhs operation ( x x -- x ) call-effect
+    check-i64
+    ins dst>> frame register-set ;
+
 :: add-op ( ins frame -- )
-    ins frame [ + ] binary-register-op ;
+    ins frame [ + ] binary-register-op-checked ;
 
 :: sub-op ( ins frame -- )
-    ins frame [ - ] binary-register-op ;
+    ins frame [ - ] binary-register-op-checked ;
 
 :: mul-op ( ins frame -- )
-    ins frame [ * ] binary-register-op ;
+    ins frame [ * ] binary-register-op-checked ;
 
 :: div-op ( ins frame -- )
     ins b>> frame register-get zero? [
         "division by zero" throw
     ] when
 
-    ins frame [ /i ] binary-register-op ;
+    ins frame [ /i ] binary-register-op-checked ;
 
 :: mod-op ( ins frame -- )
     ins b>> frame register-get zero? [
@@ -544,7 +573,7 @@ TUPLE: forge-vm
 
     ins opcode>> {
         { OP-CONST [
-            ins immediate>> ins dst>> frame register-set
+            ins immediate>> check-i64 ins dst>> frame register-set
         ] }
 
         { OP-ADD [ ins frame add-op ] }

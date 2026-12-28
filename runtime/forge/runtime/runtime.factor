@@ -482,6 +482,26 @@ TUPLE: forge-vm
     OP-SHL valid push
     OP-SHR valid push
     op valid member? ;
+! ------------------------------------------------------------
+! CHECKED SIGNED-64 ARITHMETIC
+! ------------------------------------------------------------
+! spec/forge-core-v1.txt: V1 arithmetic values are signed 64-bit
+! two's-complement; operations use checked overflow and fail on
+! overflow. Factor integers are exact (bignums past the fixnum
+! range, +/-2^61), so +/* never wrap -- an out-of-range result
+! must be trapped explicitly instead of silently stored.
+! MOD is unchecked (its result is bounded by the divisor's
+! magnitude); the check below is harmless for it.
+
+CONSTANT: MAX-I64 9223372036854775807
+CONSTANT: MIN-I64 -9223372036854775808
+
+: i64? ( n -- ? )
+    dup MIN-I64 >= swap MAX-I64 <= and ;
+
+: check-i64 ( n -- n )
+    dup i64? [ ] [ drop "integer overflow" throw ] if ;
+
 :: arithmetic-binary ( op ins frame -- value )
     ins a>> frame register-get :> lhs
     ins b>> frame register-get :> rhs
@@ -500,7 +520,7 @@ TUPLE: forge-vm
           ] if
         ] if
       ] if
-    ] if ;
+    ] if check-i64 ;
 
 :: bitwise-binary ( op ins frame -- value )
     ins a>> frame register-get :> lhs
@@ -549,7 +569,7 @@ TUPLE: forge-vm
     ins opcode>> :> op
 
     op {
-        { OP-CONST [ ins immediate>> ins dst>> frame register-set ] }
+        { OP-CONST [ ins immediate>> check-i64 ins dst>> frame register-set ] }
         { OP-MOVE [ ins a>> frame register-get ins dst>> frame register-set ] }
         { OP-PUSH [ ins a>> frame register-get vm ds-push ] }
         { OP-POP [ vm ds-pop ins dst>> frame register-set ] }

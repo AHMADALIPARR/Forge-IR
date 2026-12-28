@@ -5,7 +5,7 @@
 ! names ( <forge-vm>, OP-CONST, register-function, vm-start, ... )
 ! and Factor 0.99 reports them ambiguous.
 ! Modes, from command-line get: runtime | runtime-push | trap-div
-! | trap-unknown | bench. Optional 2nd arg for bench: count.
+! | trap-unknown | trap-overflow | bench. Optional 2nd arg for bench: count.
 ! Receipts go to stdout (RECEIPT lines only) and to
 ! build/factor-dry-run-receipt.txt (appended).
 ! Exit codes: 0 = OK, 2 = inner trap caught and recorded,
@@ -100,6 +100,15 @@ SYMBOL: repo-root
     "RETURN 2" 3 parse-ir-instruction runtime-insn-from-reader base push
     base ;
 
+:: runtime-overflow-insns ( -- seq )
+    ! ADD overflow: MAX-I64 + 1, via the reader (which must parse
+    ! the MAX-I64 CONST) and a hand-built ADD. The ADD must trap
+    ! "integer overflow".
+    { "CONST 0 9223372036854775807" "CONST 1 1" } reader-insns :> base
+    OP-ADD 2 0 1 0 0 <instruction> base push
+    "RETURN 2" 3 parse-ir-instruction runtime-insn-from-reader base push
+    base ;
+
 :: runtime-unknown-insns ( -- seq )
     V{ } clone :> code
     OP-CONST 0 0 0 12 0 <instruction> code push
@@ -162,6 +171,11 @@ SYMBOL: repo-root
         [ runtime-unknown-insns run-runtime-once ] [ set-trap ] recover
         "trap-unknown" emit
     ] [
+    mode "trap-overflow" = [
+        f last-trap set
+        [ runtime-overflow-insns run-runtime-once ] [ set-trap ] recover
+        "trap-overflow" emit
+    ] [
     mode "bench" = [
         f last-trap set
         command-line get dup length 2 > [ third string>number ] [ drop 100 ] if :> n
@@ -180,7 +194,7 @@ SYMBOL: repo-root
         f last-trap set
         [ runtime-multiply-insns run-runtime-once ] [ set-trap ] recover
         "runtime" emit
-    ] if ] if ] if ] if ;
+    ] if ] if ] if ] if ] if ;
 
 ! --- top level ---
 0 trap-count set

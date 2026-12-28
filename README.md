@@ -1,3 +1,21 @@
+<!--
+========================================================================
+SOVEREIGN LEVIATHAN NODE LICENSE
+License-ID: SL-AGPL3-001 | Covenant-Version: 1.0
+SPDX-License-Identifier: LicenseRef-Sovereign-Leviathan-SL-AGPL3-001
+Copyright (C) 2026 SnapKittyWest. Ahmad Ali Parr, Bel Esprit D'Accord Irrevocable Trust.
+========================================================================
+
+This file is a covered work under the GNU Affero General Public License,
+version 3, together with the Sovereign Leviathan additional terms.
+
+Hark, though this node be but a spark,
+Its covenant endureth through the dark.
+
+Ignorantia juris non excusat.
+========================================================================
+-->
+
 # Forge-IR
 
 Forge-IR is a small compiler pipeline built around a canonical text
@@ -19,8 +37,15 @@ The v1 profile covers the IR bytes, the checking rules on both sides of it, and 
 | `spec/kernel.ir` | The IR record shapes, one per line, with named fields |
 | `docs/stages-3-5.md` | Stage notes: Racket, Oberon, conformance |
 | `compiler/expand.rkt` | Lexer, parser, checks, IR emission |
-| `compiler/expand-tests.rkt` | Fixture equality and rejection tests for the expander |
-| `backend/oberon/*.Mod` | Oberon-07 IR model, parser, x86-64 emitter, and driver |
+| `tests/expand-tests.rkt` | Fixture equality and rejection tests for the expander |
+| `backend/oberon/*.Mod` | Oberon-07 IR model, parser, x86-64 emitter, driver, and `Texts`/`Main` |
+| `tools/ir_x64.c` | C IR adapter: parser/validator, NASM emitter, `--run` interpreter |
+| `cipher/` | Vetted SHA-256 hash-CTR stream cipher (C and SUBLEQ) |
+| `tests/v2/` | vTPU parity and tile tests |
+| `docs/full-compiler-report.md` | Full-compiler integration report and measured results |
+| `docs/oberon-obnc64-report.md` | Oberon backend port to 64-bit OBNC |
+| `docs/ats2-report.md` | ATS2 0.4.2 install and proof-file typechecks |
+| `build-full.sh` | Full build: every compilable part and every test, for real |
 | `runtime/forge/ir/reader.factor` | Factor reader for canonical IR instructions |
 | `runtime/forge/vm/vm.factor` | Factor virtual machine with heap and collector |
 | `runtime/forge/runtime/runtime.factor` | Second Factor runtime and typed heap |
@@ -397,6 +422,23 @@ on thread order; the output slots are still compared exactly.
 No CUDA driver, `nvcc`, or `ptxas` is present in this environment, so
 the PTX has not been assembled or run on a GPU here. The loader
 compiles and exits 2 with the `dlopen` error when `libcuda` is absent.
+
+## Full compiler and stream cipher
+
+`build-full.sh` (also `make full`) runs the integrated pipeline end to
+end, for real: FORGE source → Racket expander → canonical IR v1 → C
+adapter (`tools/ir_x64.c`, a faithful re-implementation of the Oberon
+backend's documented semantics) → NASM + C → native binary, plus a C
+`--run` interpreter cross-check. The Oberon backend itself now also
+compiles under a 64-bit OBNC build (see `backend/oberon/README.md`)
+and emits byte-identical NASM. ATS2 `patscc` typechecks the proof
+files and gates `perl/driver.pl`, `perl/vtpu_lower.pl`, and
+`perl/forge_sexpr.pl --build`. `cipher/` is a vetted SHA-256 hash-CTR
+stream cipher (keystream block `SHA-256(key || counter)`, XOR) in C
+and SUBLEQ, with 13 checks each and identical keystream blocks in
+both. The Factor runtime leg is not run: the Factor language runtime
+is not installed here, and `make conformance` needs its adapter.
+Full measured results are in `docs/full-compiler-report.md`.
 
 ## Conformance and Makefile
 
